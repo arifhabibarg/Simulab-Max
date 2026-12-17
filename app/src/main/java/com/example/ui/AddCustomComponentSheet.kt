@@ -97,7 +97,7 @@ import kotlin.math.hypot
 @Composable
 fun AddCustomComponentSheet(
   aiState: AiAnalyzerUiState,
-  onAnalyzePhoto: (Bitmap, String) -> Unit,
+  onAnalyzePhoto: (Bitmap, String, Boolean) -> Unit,
   onManualSetup: (Bitmap, String) -> Unit,
   onSaveAndPlace: (Bitmap, AnalyzedComponentDraft) -> Unit,
   onReset: () -> Unit,
@@ -108,6 +108,7 @@ fun AddCustomComponentSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var hintText by remember { mutableStateOf("") }
   var manualModeOnly by remember { mutableStateOf(false) }
+  var useAiBlockStyle by remember { mutableStateOf(true) }
   var decodeError by remember { mutableStateOf<String?>(null) }
 
   val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -121,7 +122,7 @@ fun AddCustomComponentSheet(
           if (manualModeOnly) {
             onManualSetup(bmp, hintText)
           } else {
-            onAnalyzePhoto(bmp, hintText)
+            onAnalyzePhoto(bmp, hintText, useAiBlockStyle)
           }
         } else {
           decodeError = "Could not read the selected photo. Please choose another image."
@@ -138,7 +139,7 @@ fun AddCustomComponentSheet(
       if (manualModeOnly) {
         onManualSetup(bitmap, hintText)
       } else {
-        onAnalyzePhoto(bitmap, hintText)
+        onAnalyzePhoto(bitmap, hintText, useAiBlockStyle)
       }
     }
   }
@@ -256,7 +257,7 @@ fun AddCustomComponentSheet(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   OutlinedButton(
-                    onClick = { onAnalyzePhoto(aiState.bitmap, hintText) },
+                    onClick = { onAnalyzePhoto(aiState.bitmap, hintText, useAiBlockStyle) },
                     modifier = Modifier.weight(1f).height(48.dp),
                   ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -274,6 +275,19 @@ fun AddCustomComponentSheet(
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Set Pins Manually", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                  }
+                }
+                if (aiState.failedDuringBlockRender) {
+                  OutlinedButton(
+                    onClick = { onAnalyzePhoto(aiState.bitmap, hintText, false) },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(48.dp)
+                      .testTag("skip_redraw_detect_pins_button"),
+                  ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Skip Redraw & Detect Pins on Cropped Photo", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                   }
                 }
               }
@@ -327,6 +341,37 @@ fun AddCustomComponentSheet(
                   selectedLabelColor = SimulubEmeraldDark,
                 ),
                 modifier = Modifier.weight(1f).testTag("manual_mode_chip"),
+              )
+            }
+
+            if (!manualModeOnly) {
+              FilterChip(
+                selected = useAiBlockStyle,
+                onClick = { useAiBlockStyle = !useAiBlockStyle },
+                label = {
+                  Text(
+                    text = if (useAiBlockStyle) {
+                      "AI Upright Block Filter + Pure White Crop (On)"
+                    } else {
+                      "AI Upright Block Filter Off (Use Original Photo)"
+                    },
+                    fontSize = 11.5.sp,
+                  )
+                },
+                leadingIcon = {
+                  Icon(
+                    imageVector = if (useAiBlockStyle) Icons.Rounded.Check else Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                  selectedLabelColor = SimulubEmeraldDark,
+                ),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("ai_block_style_chip"),
               )
             }
 
@@ -492,13 +537,13 @@ fun AddCustomComponentSheet(
                     Spacer(Modifier.width(12.dp))
                     Column {
                       Text(
-                        text = "Analyzing Terminals...",
+                        text = aiState.stepMessage,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         color = Color(0xFF1E2429),
                       )
                       Text(
-                        text = "Detecting screws, labels & contacts",
+                        text = "Cropping, straightening & detecting poles",
                         fontSize = 11.5.sp,
                         color = Color(0xFF5F6B72),
                       )
@@ -514,7 +559,7 @@ fun AddCustomComponentSheet(
           PreviewAndEditDraftContent(
             bitmap = aiState.bitmap,
             initialDraft = aiState.draft,
-            onReAnalyze = { onAnalyzePhoto(aiState.bitmap, hintText) },
+            onReAnalyze = { onAnalyzePhoto(aiState.bitmap, hintText, false) },
             onSaveAndPlace = { edited ->
               onSaveAndPlace(aiState.bitmap, edited)
               onDismiss()
@@ -549,7 +594,7 @@ private fun PreviewAndEditDraftContent(
 
   val imgBitmap = remember(bitmap) { bitmap.asImageBitmap() }
   val imgRatio = remember(bitmap) {
-    (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)).coerceIn(0.45f, 1.85f)
+    bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
   }
   val measurer = rememberTextMeasurer(cacheSize = 256)
   val density = LocalDensity.current
@@ -603,23 +648,24 @@ private fun PreviewAndEditDraftContent(
         color = if (addPinMode) SimulubEmeraldDark else Color(0xFF4B5563),
       )
 
-      Box(
+      BoxWithConstraints(
         modifier = Modifier
           .fillMaxWidth()
-          .height(250.dp)
+          .height(260.dp)
           .clip(RoundedCornerShape(14.dp))
           .background(Color.White)
-          .border(1.dp, Color(0xFFD0D8E0), RoundedCornerShape(14.dp)),
+          .border(1.dp, Color(0xFFD0D8E0), RoundedCornerShape(14.dp))
+          .padding(8.dp),
         contentAlignment = Alignment.Center,
       ) {
-        BoxWithConstraints(
-          modifier = Modifier
-            .fillMaxHeight()
-            .aspectRatio(imgRatio)
-            .padding(6.dp),
+        val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+        val fitWidth = if (imgRatio > boxRatio) maxWidth else maxHeight * imgRatio
+        val fitHeight = if (imgRatio > boxRatio) maxWidth / imgRatio else maxHeight
+        Box(
+          modifier = Modifier.size(fitWidth, fitHeight),
         ) {
-          val wPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-          val hPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+          val wPx = with(density) { fitWidth.toPx() }.coerceAtLeast(1f)
+          val hPx = with(density) { fitHeight.toPx() }.coerceAtLeast(1f)
           val pxPerDp = density.density
 
           Image(

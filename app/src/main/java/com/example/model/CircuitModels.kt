@@ -55,6 +55,16 @@ data class Wire(
   val waypoints: List<WirePoint> = emptyList(),
 )
 
+data class DraftWireStub(
+  val id: String,
+  val fromComponentId: String,
+  val fromTerminalId: String,
+  val colorHex: Long,
+  val isPeStripe: Boolean = false,
+  val waypoints: List<WirePoint> = emptyList(),
+  val openEnd: WirePoint,
+)
+
 enum class PotentialSource {
   NONE,
   L1,
@@ -122,7 +132,7 @@ fun powerBusTerminals(phaseSystem: PhaseSystem): List<TerminalSpec> {
   }
 }
 
-const val WORKBENCH_GRID_STEP_DP = 25f
+const val WORKBENCH_GRID_STEP_DP = 12.5f
 
 fun snapToWorkbenchGrid(value: Float): Float =
   kotlin.math.round(value / WORKBENCH_GRID_STEP_DP) * WORKBENCH_GRID_STEP_DP

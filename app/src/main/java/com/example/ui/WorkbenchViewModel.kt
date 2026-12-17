@@ -17,6 +17,7 @@ import com.example.model.ComponentType
 import com.example.model.CustomComponentDef
 import com.example.model.CustomComponentRole
 import com.example.model.DEFAULT_WIRE_COLORS
+import com.example.model.DraftWireStub
 import com.example.model.PhaseSystem
 import com.example.model.PlacedComponent
 import com.example.model.SimulationSnapshot
@@ -71,9 +72,16 @@ enum class SyncStatus {
 
 sealed interface AiAnalyzerUiState {
   data object Idle : AiAnalyzerUiState
-  data class Analyzing(val bitmap: Bitmap) : AiAnalyzerUiState
+  data class Analyzing(
+    val bitmap: Bitmap,
+    val stepMessage: String = "Analyzing Terminals...",
+  ) : AiAnalyzerUiState
   data class Preview(val bitmap: Bitmap, val draft: AnalyzedComponentDraft) : AiAnalyzerUiState
-  data class Error(val bitmap: Bitmap?, val message: String) : AiAnalyzerUiState
+  data class Error(
+    val bitmap: Bitmap?,
+    val message: String,
+    val failedDuringBlockRender: Boolean = false,
+  ) : AiAnalyzerUiState
 }
 
 data class WorkbenchUiState(
@@ -85,6 +93,7 @@ data class WorkbenchUiState(
   val components: List<PlacedComponent> = emptyList(),
   val customComponents: Map<String, CustomComponentDef> = emptyMap(),
   val wires: List<Wire> = emptyList(),
+  val draftStubs: List<DraftWireStub> = emptyList(),
   val selectedWireColor: WireColorOption = DEFAULT_WIRE_COLORS[5], // Red default
   val customWireColors: List<WireColorOption> = emptyList(),
   val showTutorialBanner: Boolean = true,
@@ -93,6 +102,7 @@ data class WorkbenchUiState(
   val motorAngleDeg: Float = 0f,
   val selectedComponentId: String? = null,
   val selectedWireId: String? = null,
+  val selectedDraftStubId: String? = null,
   val canUndo: Boolean = false,
   val canRedo: Boolean = false,
   val autoSyncEnabled: Boolean = true,
@@ -372,19 +382,50 @@ class WorkbenchViewModel(
     scheduleAutoSave()
   }
 
-  fun analyzeComponentPhoto(bitmap: Bitmap, hint: String) {
+  fun analyzeComponentPhoto(
+    bitmap: Bitmap,
+    hint: String,
+    generateBlockGraphic: Boolean = true,
+  ) {
     val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
-    _aiState.value = AiAnalyzerUiState.Analyzing(scaled)
+    _aiState.value = AiAnalyzerUiState.Analyzing(
+      bitmap = scaled,
+      stepMessage = "Cropping & straightening photo...",
+    )
     viewModelScope.launch {
       val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(scaled)
-      _aiState.value = AiAnalyzerUiState.Analyzing(prepared)
-      val result = photoAnalyzer.analyzePhoto(prepared, hint)
+      var workingBitmap = prepared
+      if (generateBlockGraphic) {
+        _aiState.value = AiAnalyzerUiState.Analyzing(
+          bitmap = prepared,
+          stepMessage = "AI creating upright clean block graphic...",
+        )
+        val genResult = photoAnalyzer.generateCleanComponentBlock(prepared, hint)
+        if (genResult.isFailure) {
+          val err = genResult.exceptionOrNull()
+          _aiState.value = AiAnalyzerUiState.Error(
+            bitmap = prepared,
+            message = err?.localizedMessage ?: "Failed to generate clean block graphic.",
+            failedDuringBlockRender = true,
+          )
+          return@launch
+        }
+        val rawBlock = genResult.getOrThrow()
+        workingBitmap = CustomComponentImageStore.cleanBackgroundAndCrop(rawBlock)
+      }
+
+      _aiState.value = AiAnalyzerUiState.Analyzing(
+        bitmap = workingBitmap,
+        stepMessage = "Detecting screw poles & contacts...",
+      )
+      val result = photoAnalyzer.analyzePhoto(workingBitmap, hint)
       result.onSuccess { draft ->
-        _aiState.value = AiAnalyzerUiState.Preview(prepared, draft)
+        _aiState.value = AiAnalyzerUiState.Preview(workingBitmap, draft)
       }.onFailure { err ->
         _aiState.value = AiAnalyzerUiState.Error(
-          bitmap = prepared,
+          bitmap = workingBitmap,
           message = err.localizedMessage ?: "Failed to analyze component photo.",
+          failedDuringBlockRender = false,
         )
       }
     }
@@ -435,7 +476,8 @@ class WorkbenchViewModel(
   ) {
     viewModelScope.launch {
       val defId = "custom_${UUID.randomUUID().toString().take(8)}"
-      val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(bitmap)
+      // Bitmap from Preview is already cropped & deskewed; keep exact pixel bounds so (rx, ry) pins stay 1:1
+      val prepared = bitmap
       val imagePath = CustomComponentImageStore.saveComponentBitmap(context, defId, prepared)
       val aspectRatio = (prepared.height.toFloat() / prepared.width.coerceAtLeast(1)).coerceIn(0.45f, 2.3f)
       val baseWidthDp = when {
@@ -559,11 +601,143 @@ class WorkbenchViewModel(
   }
 
   fun selectComponent(componentId: String?) {
-    _uiState.update { it.copy(selectedComponentId = componentId, selectedWireId = null) }
+    _uiState.update {
+      it.copy(
+        selectedComponentId = componentId,
+        selectedWireId = null,
+        selectedDraftStubId = null,
+      )
+    }
   }
 
   fun selectWire(wireId: String?) {
-    _uiState.update { it.copy(selectedWireId = wireId, selectedComponentId = null) }
+    _uiState.update {
+      it.copy(
+        selectedWireId = wireId,
+        selectedComponentId = null,
+        selectedDraftStubId = null,
+      )
+    }
+  }
+
+  fun selectDraftStub(stubId: String?) {
+    _uiState.update {
+      it.copy(
+        selectedDraftStubId = stubId,
+        selectedComponentId = null,
+        selectedWireId = null,
+      )
+    }
+  }
+
+  fun createDraftStub(
+    fromCompId: String,
+    fromTermId: String,
+    openEnd: WirePoint,
+    waypoints: List<WirePoint> = emptyList(),
+  ) {
+    val stub = DraftWireStub(
+      id = "ds_${UUID.randomUUID().toString().take(8)}",
+      fromComponentId = fromCompId,
+      fromTerminalId = fromTermId,
+      colorHex = _uiState.value.selectedWireColor.colorHex,
+      isPeStripe = _uiState.value.selectedWireColor.isPeStripe,
+      waypoints = waypoints,
+      openEnd = openEnd,
+    )
+    _uiState.update {
+      it.copy(
+        draftStubs = it.draftStubs + stub,
+        selectedDraftStubId = null,
+        selectedComponentId = null,
+        selectedWireId = null,
+      )
+    }
+    soundEngine.playWireSnap()
+  }
+
+  fun extendDraftStub(
+    stubId: String,
+    newOpenEnd: WirePoint,
+    newWaypoints: List<WirePoint>,
+  ) {
+    _uiState.update { state ->
+      state.copy(
+        draftStubs = state.draftStubs.map { stub ->
+          if (stub.id == stubId) {
+            stub.copy(waypoints = newWaypoints, openEnd = newOpenEnd)
+          } else stub
+        },
+        selectedDraftStubId = null,
+      )
+    }
+    soundEngine.playWireSnap()
+  }
+
+  fun completeDraftStubToTerminal(
+    stubId: String,
+    toCompId: String,
+    toTermId: String,
+    finalWaypoints: List<WirePoint>,
+  ) {
+    val stub = _uiState.value.draftStubs.firstOrNull { it.id == stubId } ?: return
+    if (stub.fromComponentId == toCompId && stub.fromTerminalId == toTermId) {
+      soundEngine.playInvalidAction()
+      return
+    }
+    _uiState.update { state ->
+      state.copy(
+        draftStubs = state.draftStubs.filterNot { it.id == stubId },
+        selectedDraftStubId = if (state.selectedDraftStubId == stubId) null else state.selectedDraftStubId,
+      )
+    }
+    addWire(
+      fromCompId = stub.fromComponentId,
+      fromTermId = stub.fromTerminalId,
+      toCompId = toCompId,
+      toTermId = toTermId,
+      waypoints = finalWaypoints,
+      colorHexOverride = stub.colorHex,
+      isPeOverride = stub.isPeStripe,
+    )
+  }
+
+  fun mergeDraftStubs(
+    stubAId: String,
+    stubBId: String,
+    combinedWaypoints: List<WirePoint>,
+  ) {
+    val stubA = _uiState.value.draftStubs.firstOrNull { it.id == stubAId } ?: return
+    val stubB = _uiState.value.draftStubs.firstOrNull { it.id == stubBId } ?: return
+    if (stubA.fromComponentId == stubB.fromComponentId && stubA.fromTerminalId == stubB.fromTerminalId) {
+      soundEngine.playInvalidAction()
+      return
+    }
+    _uiState.update { state ->
+      state.copy(
+        draftStubs = state.draftStubs.filterNot { it.id == stubAId || it.id == stubBId },
+        selectedDraftStubId = null,
+      )
+    }
+    addWire(
+      fromCompId = stubA.fromComponentId,
+      fromTermId = stubA.fromTerminalId,
+      toCompId = stubB.fromComponentId,
+      toTermId = stubB.fromTerminalId,
+      waypoints = combinedWaypoints,
+      colorHexOverride = stubA.colorHex,
+      isPeOverride = stubA.isPeStripe,
+    )
+  }
+
+  fun deleteDraftStub(stubId: String) {
+    _uiState.update { state ->
+      state.copy(
+        draftStubs = state.draftStubs.filterNot { it.id == stubId },
+        selectedDraftStubId = if (state.selectedDraftStubId == stubId) null else state.selectedDraftStubId,
+      )
+    }
+    soundEngine.playUiTap()
   }
 
   fun rotateComponent(componentId: String) {
@@ -613,7 +787,9 @@ class WorkbenchViewModel(
       state.copy(
         components = state.components.filterNot { it.id == componentId },
         wires = state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId },
+        draftStubs = state.draftStubs.filterNot { it.fromComponentId == componentId },
         selectedComponentId = null,
+        selectedDraftStubId = null,
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
       )
@@ -628,6 +804,8 @@ class WorkbenchViewModel(
     toCompId: String,
     toTermId: String,
     waypoints: List<WirePoint> = emptyList(),
+    colorHexOverride: Long? = null,
+    isPeOverride: Boolean? = null,
   ) {
     if (fromCompId == toCompId && fromTermId == toTermId) {
       soundEngine.playInvalidAction()
@@ -653,8 +831,8 @@ class WorkbenchViewModel(
         fromTerminalId = fromTermId,
         toComponentId = toCompId,
         toTerminalId = toTermId,
-        colorHex = state.selectedWireColor.colorHex,
-        isPeStripe = state.selectedWireColor.isPeStripe,
+        colorHex = colorHexOverride ?: state.selectedWireColor.colorHex,
+        isPeStripe = isPeOverride ?: state.selectedWireColor.isPeStripe,
         waypoints = waypoints,
       )
       added = true
@@ -662,6 +840,7 @@ class WorkbenchViewModel(
         wires = state.wires + wire,
         selectedWireId = null,
         selectedComponentId = null,
+        selectedDraftStubId = null,
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
       )
@@ -1013,8 +1192,10 @@ class WorkbenchViewModel(
         phaseSystem = template.phaseSystem,
         components = template.components,
         wires = template.wires,
+        draftStubs = emptyList(),
         selectedComponentId = null,
         selectedWireId = null,
+        selectedDraftStubId = null,
         canUndo = false,
         canRedo = false,
         syncStatus = if (isSignedIn) SyncStatus.IDLE else SyncStatus.LOCAL_ONLY,
@@ -1034,8 +1215,10 @@ class WorkbenchViewModel(
         phaseSystem = doc.toPhaseSystem(),
         components = doc.toPlacedComponents(),
         wires = doc.toWires(),
+        draftStubs = emptyList(),
         selectedComponentId = null,
         selectedWireId = null,
+        selectedDraftStubId = null,
         canUndo = false,
         canRedo = false,
         syncStatus = SyncStatus.SYNCED,
@@ -1055,8 +1238,10 @@ class WorkbenchViewModel(
         phaseSystem = entity.toPhaseSystem(),
         components = entity.toPlacedComponents(),
         wires = entity.toWires(),
+        draftStubs = emptyList(),
         selectedComponentId = null,
         selectedWireId = null,
+        selectedDraftStubId = null,
         canUndo = false,
         canRedo = false,
         syncStatus = when {
@@ -1077,8 +1262,10 @@ class WorkbenchViewModel(
       state.copy(
         components = emptyList(),
         wires = emptyList(),
+        draftStubs = emptyList(),
         selectedComponentId = null,
         selectedWireId = null,
+        selectedDraftStubId = null,
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
         statusMessage = "Canvas cleared — tap Undo to restore",

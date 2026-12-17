@@ -102,6 +102,7 @@ import com.example.ai.AnalyzedComponentDraft
 import com.example.model.ComponentType
 import com.example.model.CustomComponentDef
 import com.example.model.CustomComponentRole
+import com.example.model.DraftWireStub
 import com.example.model.POWER_BUS_ID
 import com.example.model.PhaseSystem
 import com.example.model.PlacedComponent
@@ -171,7 +172,7 @@ fun WorkbenchScreen(
   onAddCustomWireColor: (Long) -> Unit,
   onAddComponent: (com.example.model.ComponentType) -> Unit,
   onAddCustomComponent: (CustomComponentDef) -> Unit,
-  onAnalyzeComponentPhoto: (Bitmap, String) -> Unit,
+  onAnalyzeComponentPhoto: (Bitmap, String, Boolean) -> Unit,
   onManualSetupCustomComponent: (Bitmap, String) -> Unit,
   onSaveCustomComponent: (Bitmap, AnalyzedComponentDraft) -> Unit,
   onDeleteCustomComponentDef: (String) -> Unit,
@@ -184,6 +185,12 @@ fun WorkbenchScreen(
   onUpdateComponentMeta: (String, String, Float) -> Unit,
   onDeleteComponent: (String) -> Unit,
   onAddWire: (String, String, String, String, List<WirePoint>) -> Unit,
+  onCreateDraftStub: (String, String, WirePoint, List<WirePoint>) -> Unit,
+  onExtendDraftStub: (String, WirePoint, List<WirePoint>) -> Unit,
+  onCompleteDraftStubToTerminal: (String, String, String, List<WirePoint>) -> Unit,
+  onMergeDraftStubs: (String, String, List<WirePoint>) -> Unit,
+  onSelectDraftStub: (String?) -> Unit,
+  onDeleteDraftStub: (String) -> Unit,
   onUpdateWireWaypoints: (String, List<WirePoint>, Boolean) -> Unit,
   onAutoArrangeWire: (String) -> Unit,
   onAutoArrangeAllWires: () -> Unit,
@@ -506,9 +513,11 @@ fun WorkbenchScreen(
         }
 
         var activeWireStart by remember { mutableStateOf<ResolvedTerminal?>(null) }
+        var activeStubStart by remember { mutableStateOf<DraftWireStub?>(null) }
         var activeWireDragDp by remember { mutableStateOf<Offset?>(null) }
         var activeWireTraceDp by remember { mutableStateOf<List<Offset>>(emptyList()) }
         var pendingTapTerminal by remember { mutableStateOf<ResolvedTerminal?>(null) }
+        var pendingTapStub by remember { mutableStateOf<DraftWireStub?>(null) }
         var draggingCompId by remember { mutableStateOf<String?>(null) }
         var draggingWireHandle by remember { mutableStateOf<DraggingWireHandle?>(null) }
         var pressedMomentaryId by remember { mutableStateOf<String?>(null) }
@@ -516,7 +525,9 @@ fun WorkbenchScreen(
         LaunchedEffect(state.isRunning) {
           if (state.isRunning) {
             pendingTapTerminal = null
+            pendingTapStub = null
             activeWireStart = null
+            activeStubStart = null
             activeWireDragDp = null
             activeWireTraceDp = emptyList()
             draggingWireHandle = null
@@ -563,8 +574,15 @@ fun WorkbenchScreen(
         val cachedWirePaths = remember(state.wires, state.components, state.customComponents, cachedTermMap) {
           buildWirePathsMap(state.wires, state.components, cachedTermMap, state.customComponents)
         }
+        val cachedDraftStubPaths = remember(state.draftStubs, cachedTermMap) {
+          state.draftStubs.associate { stub ->
+            stub.id to buildDraftStubPoints(stub, cachedTermMap)
+          }
+        }
         val currentTerminals by rememberUpdatedState(cachedTerminals)
+        val currentTermMap by rememberUpdatedState(cachedTermMap)
         val currentWirePaths by rememberUpdatedState(cachedWirePaths)
+        val currentDraftStubPaths by rememberUpdatedState(cachedDraftStubPaths)
 
         fun screenPxToWorldDp(px: Offset): Offset {
           val dpX = with(density) { px.x.toDp().value }
@@ -594,6 +612,43 @@ fun WorkbenchScreen(
           return best
         }
 
+        fun hitTestDraftStubEnd(
+          worldDp: Offset,
+          stubs: List<DraftWireStub>,
+          excludeStubId: String? = null,
+          radiusScale: Float = 1f,
+        ): DraftWireStub? {
+          var best: DraftWireStub? = null
+          var bestDist = (22f * radiusScale) / zoomState.floatValue.coerceAtLeast(0.6f)
+          for (stub in stubs.asReversed()) {
+            if (stub.id == excludeStubId) continue
+            val d = hypot(worldDp.x - stub.openEnd.x, worldDp.y - stub.openEnd.y)
+            if (d < bestDist) {
+              bestDist = d
+              best = stub
+            }
+          }
+          return best
+        }
+
+        fun hitTestDraftStubBody(
+          worldDp: Offset,
+          stubs: List<DraftWireStub>,
+          stubPaths: Map<String, List<Offset>>,
+          thresholdDp: Float = 13f,
+        ): DraftWireStub? {
+          val threshold = thresholdDp / zoomState.floatValue.coerceAtLeast(0.6f)
+          for (stub in stubs.asReversed()) {
+            val pts = stubPaths[stub.id] ?: continue
+            for (i in 0 until pts.lastIndex) {
+              if (distPointToSegment(worldDp, pts[i], pts[i + 1]) < threshold) {
+                return stub
+              }
+            }
+          }
+          return null
+        }
+
         fun hitTestComponent(worldDp: Offset, comps: List<PlacedComponent>): PlacedComponent? {
           for (c in comps.asReversed()) {
             val (bw, bh) = rotatedSize(c, currentState.customComponents)
@@ -608,8 +663,9 @@ fun WorkbenchScreen(
           worldDp: Offset,
           st: WorkbenchUiState,
           wirePaths: Map<String, List<Offset>>,
+          thresholdDp: Float = 16f,
         ): Pair<Wire, Int>? {
-          val threshold = 16f / zoomState.floatValue.coerceAtLeast(0.6f)
+          val threshold = thresholdDp / zoomState.floatValue.coerceAtLeast(0.6f)
           for (w in st.wires.asReversed()) {
             val pts = wirePaths[w.id] ?: continue
             var bestSeg = -1
@@ -684,6 +740,7 @@ fun WorkbenchScreen(
                     if (pressedCount >= 2) {
                       longPressJob?.cancel()
                       activeWireStart = null
+                      activeStubStart = null
                       activeWireDragDp = null
                       activeWireTraceDp = emptyList()
                       draggingCompId = null
@@ -733,9 +790,11 @@ fun WorkbenchScreen(
                         }
                       } else if (isDragging && !panActive) {
                         val startTerm = activeWireStart
+                        val startStub = activeStubStart
                         val endWorld = activeWireDragDp
+                        val terms = currentTerminals
+                        val termMap = currentTermMap
                         if (startTerm != null && endWorld != null) {
-                          val terms = currentTerminals
                           val targetTerm = hitTestTerminal(
                             endWorld,
                             terms,
@@ -743,7 +802,7 @@ fun WorkbenchScreen(
                             excludeTerm = startTerm.terminalId,
                           )
                           if (targetTerm != null) {
-                            val customWaypoints = simplifyDragTraceToWaypoints(
+                            val customWaypoints = traceToExactOrthogonalWaypoints(
                               start = startTerm.worldCenterDp,
                               end = targetTerm.worldCenterDp,
                               trace = activeWireTraceDp,
@@ -755,14 +814,156 @@ fun WorkbenchScreen(
                               targetTerm.terminalId,
                               customWaypoints,
                             )
+                          } else {
+                            val targetStub = hitTestDraftStubEnd(endWorld, st.draftStubs)
+                            if (targetStub != null) {
+                              val stubAnchor = Offset(targetStub.openEnd.x, targetStub.openEnd.y)
+                              val stubStartPos = termMap[CircuitSimulator.nodeKey(targetStub.fromComponentId, targetStub.fromTerminalId)]?.worldCenterDp
+                                ?: stubAnchor
+                              val extWaypoints = traceToExactOrthogonalWaypoints(
+                                start = startTerm.worldCenterDp,
+                                end = stubAnchor,
+                                trace = activeWireTraceDp,
+                                forStub = true,
+                              )
+                              val rawCombined = targetStub.waypoints.map { Offset(it.x, it.y) } +
+                                listOf(stubAnchor) +
+                                extWaypoints.reversed().map { Offset(it.x, it.y) }
+                              val finalOrth = orthogonalizeWaypoints(
+                                start = stubStartPos,
+                                end = startTerm.worldCenterDp,
+                                rawInterior = rawCombined,
+                              ).map { WirePoint(it.x, it.y) }
+                              onCompleteDraftStubToTerminal(
+                                targetStub.id,
+                                startTerm.componentId,
+                                startTerm.terminalId,
+                                finalOrth,
+                              )
+                            } else if (hypot(endWorld.x - startTerm.worldCenterDp.x, endWorld.y - startTerm.worldCenterDp.y) >= 18f) {
+                              val snappedEnd = Offset(
+                                snapToWorkbenchGrid(endWorld.x).coerceIn(-1000f, 2400f),
+                                snapToWorkbenchGrid(endWorld.y).coerceIn(15f, 2450f),
+                              )
+                              val stubWaypoints = traceToExactOrthogonalWaypoints(
+                                start = startTerm.worldCenterDp,
+                                end = snappedEnd,
+                                trace = activeWireTraceDp,
+                                forStub = true,
+                              )
+                              onCreateDraftStub(
+                                startTerm.componentId,
+                                startTerm.terminalId,
+                                WirePoint(snappedEnd.x, snappedEnd.y),
+                                stubWaypoints,
+                              )
+                            }
+                          }
+                        } else if (startStub != null && endWorld != null) {
+                          val stubAnchor = Offset(startStub.openEnd.x, startStub.openEnd.y)
+                          val stubStartPos = termMap[CircuitSimulator.nodeKey(startStub.fromComponentId, startStub.fromTerminalId)]?.worldCenterDp
+                            ?: stubAnchor
+                          val targetTerm = hitTestTerminal(
+                            endWorld,
+                            terms,
+                            excludeComp = startStub.fromComponentId,
+                            excludeTerm = startStub.fromTerminalId,
+                          )
+                          if (targetTerm != null) {
+                            val ext = traceToExactOrthogonalWaypoints(
+                              start = stubAnchor,
+                              end = targetTerm.worldCenterDp,
+                              trace = activeWireTraceDp,
+                              forStub = true,
+                            )
+                            val rawCombined = startStub.waypoints.map { Offset(it.x, it.y) } +
+                              listOf(stubAnchor) +
+                              ext.map { Offset(it.x, it.y) }
+                            val finalOrth = orthogonalizeWaypoints(
+                              start = stubStartPos,
+                              end = targetTerm.worldCenterDp,
+                              rawInterior = rawCombined,
+                            ).map { WirePoint(it.x, it.y) }
+                            onCompleteDraftStubToTerminal(
+                              startStub.id,
+                              targetTerm.componentId,
+                              targetTerm.terminalId,
+                              finalOrth,
+                            )
+                          } else {
+                            val otherStub = hitTestDraftStubEnd(
+                              endWorld,
+                              st.draftStubs,
+                              excludeStubId = startStub.id,
+                            )
+                            if (otherStub != null) {
+                              val otherAnchor = Offset(otherStub.openEnd.x, otherStub.openEnd.y)
+                              val otherStartPos = termMap[CircuitSimulator.nodeKey(otherStub.fromComponentId, otherStub.fromTerminalId)]?.worldCenterDp
+                                ?: otherAnchor
+                              val bridge = traceToExactOrthogonalWaypoints(
+                                start = stubAnchor,
+                                end = otherAnchor,
+                                trace = activeWireTraceDp,
+                                forStub = true,
+                              )
+                              val rawCombined = startStub.waypoints.map { Offset(it.x, it.y) } +
+                                listOf(stubAnchor) +
+                                bridge.map { Offset(it.x, it.y) } +
+                                listOf(otherAnchor) +
+                                otherStub.waypoints.reversed().map { Offset(it.x, it.y) }
+                              val finalOrth = orthogonalizeWaypoints(
+                                start = stubStartPos,
+                                end = otherStartPos,
+                                rawInterior = rawCombined,
+                              ).map { WirePoint(it.x, it.y) }
+                              onMergeDraftStubs(startStub.id, otherStub.id, finalOrth)
+                            } else if (hypot(endWorld.x - stubAnchor.x, endWorld.y - stubAnchor.y) >= 12f) {
+                              val snappedEnd = Offset(
+                                snapToWorkbenchGrid(endWorld.x).coerceIn(-1000f, 2400f),
+                                snapToWorkbenchGrid(endWorld.y).coerceIn(15f, 2450f),
+                              )
+                              val ext = traceToExactOrthogonalWaypoints(
+                                start = stubAnchor,
+                                end = snappedEnd,
+                                trace = activeWireTraceDp,
+                                forStub = true,
+                              )
+                              val rawExtended = startStub.waypoints.map { Offset(it.x, it.y) } +
+                                listOf(stubAnchor) +
+                                ext.map { Offset(it.x, it.y) }
+                              val newInterior = orthogonalizeWaypoints(
+                                start = stubStartPos,
+                                end = snappedEnd,
+                                rawInterior = rawExtended,
+                              ).map { WirePoint(it.x, it.y) }
+                              onExtendDraftStub(
+                                startStub.id,
+                                WirePoint(snappedEnd.x, snappedEnd.y),
+                                newInterior,
+                              )
+                            }
                           }
                         }
+
                         val handle = draggingWireHandle
                         if (handle != null) {
-                          val snapped = handle.interiorPoints.map { pt ->
-                            WirePoint(snapToGrid5(pt.x), snapToGrid5(pt.y))
+                          val preOrth = orthogonalizeWaypoints(
+                            start = handle.startTerminal,
+                            end = handle.endTerminal,
+                            rawInterior = handle.interiorPoints,
+                          )
+                          val snapped = preOrth.map { pt ->
+                            Offset(
+                              snapToWorkbenchGrid(pt.x).coerceIn(-1000f, 2400f),
+                              snapToWorkbenchGrid(pt.y).coerceIn(15f, 2450f),
+                            )
                           }
-                          onUpdateWireWaypoints(handle.wireId, snapped, true)
+                          val finalOrth = orthogonalizeWaypoints(
+                            start = handle.startTerminal,
+                            end = handle.endTerminal,
+                            rawInterior = snapped,
+                          ).map { WirePoint(it.x, it.y) }
+                          onUpdateWireWaypoints(handle.wireId, finalOrth, true)
                         }
                         if (draggingCompId != null) {
                           onDragComponentEnd()
@@ -773,29 +974,120 @@ fun WorkbenchScreen(
                         val badgeLeft = busWidthDp * 0.64f
                         if (worldDp.x >= badgeLeft && worldDp.y in 10f..68f) {
                           pendingTapTerminal = null
+                          pendingTapStub = null
                           onTogglePhaseSystem()
                         } else {
                           val terms = currentTerminals
+                          val termMap = currentTermMap
                           val tappedTerm = hitTestTerminal(worldDp, terms, radiusScale = 0.85f)
+                          val tappedStubEnd = if (tappedTerm == null) {
+                            hitTestDraftStubEnd(worldDp, st.draftStubs)
+                          } else null
+
                           if (tappedTerm != null) {
-                            val first = pendingTapTerminal
-                            if (first == null) {
+                            val firstStub = pendingTapStub
+                            val firstTerm = pendingTapTerminal
+                            if (firstStub != null) {
+                              val stubAnchor = Offset(firstStub.openEnd.x, firstStub.openEnd.y)
+                              val stubStartPos = termMap[CircuitSimulator.nodeKey(firstStub.fromComponentId, firstStub.fromTerminalId)]?.worldCenterDp
+                                ?: stubAnchor
+                              val bridge = computeAutoRouteInterior(
+                                start = stubAnchor,
+                                end = tappedTerm.worldCenterDp,
+                                components = st.components,
+                                fromCompId = firstStub.fromComponentId,
+                                toCompId = tappedTerm.componentId,
+                                customDefs = st.customComponents,
+                              )
+                              val rawCombined = firstStub.waypoints.map { Offset(it.x, it.y) } +
+                                listOf(stubAnchor) +
+                                bridge
+                              val finalOrth = orthogonalizeWaypoints(
+                                start = stubStartPos,
+                                end = tappedTerm.worldCenterDp,
+                                rawInterior = rawCombined,
+                              ).map { WirePoint(it.x, it.y) }
+                              onCompleteDraftStubToTerminal(
+                                firstStub.id,
+                                tappedTerm.componentId,
+                                tappedTerm.terminalId,
+                                finalOrth,
+                              )
+                              pendingTapStub = null
+                              pendingTapTerminal = null
+                            } else if (firstTerm == null) {
                               pendingTapTerminal = tappedTerm
+                              pendingTapStub = null
                               onSelectComponent(null)
-                            } else if (first.componentId == tappedTerm.componentId && first.terminalId == tappedTerm.terminalId) {
+                            } else if (firstTerm.componentId == tappedTerm.componentId && firstTerm.terminalId == tappedTerm.terminalId) {
                               pendingTapTerminal = null
                             } else {
                               onAddWire(
-                                first.componentId,
-                                first.terminalId,
+                                firstTerm.componentId,
+                                firstTerm.terminalId,
                                 tappedTerm.componentId,
                                 tappedTerm.terminalId,
                                 emptyList(),
                               )
                               pendingTapTerminal = null
                             }
+                          } else if (tappedStubEnd != null) {
+                            val firstTerm = pendingTapTerminal
+                            val firstStub = pendingTapStub
+                            if (firstTerm != null) {
+                              val stubAnchor = Offset(tappedStubEnd.openEnd.x, tappedStubEnd.openEnd.y)
+                              val stubStartPos = termMap[CircuitSimulator.nodeKey(tappedStubEnd.fromComponentId, tappedStubEnd.fromTerminalId)]?.worldCenterDp
+                                ?: stubAnchor
+                              val bridge = computeAutoRouteInterior(
+                                start = firstTerm.worldCenterDp,
+                                end = stubAnchor,
+                                components = st.components,
+                                fromCompId = firstTerm.componentId,
+                                toCompId = tappedStubEnd.fromComponentId,
+                                customDefs = st.customComponents,
+                              )
+                              val rawCombined = tappedStubEnd.waypoints.map { Offset(it.x, it.y) } +
+                                listOf(stubAnchor) +
+                                bridge.reversed()
+                              val finalOrth = orthogonalizeWaypoints(
+                                start = stubStartPos,
+                                end = firstTerm.worldCenterDp,
+                                rawInterior = rawCombined,
+                              ).map { WirePoint(it.x, it.y) }
+                              onCompleteDraftStubToTerminal(
+                                tappedStubEnd.id,
+                                firstTerm.componentId,
+                                firstTerm.terminalId,
+                                finalOrth,
+                              )
+                              pendingTapTerminal = null
+                              pendingTapStub = null
+                            } else if (firstStub != null) {
+                              if (firstStub.id == tappedStubEnd.id) {
+                                pendingTapStub = null
+                              } else {
+                                val aAnchor = Offset(firstStub.openEnd.x, firstStub.openEnd.y)
+                                val bAnchor = Offset(tappedStubEnd.openEnd.x, tappedStubEnd.openEnd.y)
+                                val aStart = termMap[CircuitSimulator.nodeKey(firstStub.fromComponentId, firstStub.fromTerminalId)]?.worldCenterDp ?: aAnchor
+                                val bStart = termMap[CircuitSimulator.nodeKey(tappedStubEnd.fromComponentId, tappedStubEnd.fromTerminalId)]?.worldCenterDp ?: bAnchor
+                                val rawCombined = firstStub.waypoints.map { Offset(it.x, it.y) } +
+                                  listOf(aAnchor, bAnchor) +
+                                  tappedStubEnd.waypoints.reversed().map { Offset(it.x, it.y) }
+                                val finalOrth = orthogonalizeWaypoints(
+                                  start = aStart,
+                                  end = bStart,
+                                  rawInterior = rawCombined,
+                                ).map { WirePoint(it.x, it.y) }
+                                onMergeDraftStubs(firstStub.id, tappedStubEnd.id, finalOrth)
+                                pendingTapStub = null
+                              }
+                            } else {
+                              pendingTapStub = tappedStubEnd
+                              onSelectDraftStub(tappedStubEnd.id)
+                            }
                           } else {
                             pendingTapTerminal = null
+                            pendingTapStub = null
                             val selWire = st.wires.firstOrNull { it.id == st.selectedWireId }
                             var keptWire = false
                             if (selWire != null) {
@@ -811,15 +1103,21 @@ fun WorkbenchScreen(
                               }
                             }
                             if (!keptWire) {
-                              val comp = hitTestComponent(worldDp, st.components)
-                              if (comp != null) {
-                                onSelectComponent(comp.id)
+                              // Check Wires FIRST so wires crossing over or spanning poles on a component can ALWAYS be selected & deleted!
+                              val wireHit = hitTestWireCached(worldDp, st, currentWirePaths, thresholdDp = 13f)
+                              if (wireHit != null) {
+                                onSelectWire(wireHit.first.id)
                               } else {
-                                val wireHit = hitTestWireCached(worldDp, st, currentWirePaths)
-                                if (wireHit != null) {
-                                  onSelectWire(wireHit.first.id)
+                                val stubBodyHit = hitTestDraftStubBody(worldDp, st.draftStubs, currentDraftStubPaths, thresholdDp = 13f)
+                                if (stubBodyHit != null) {
+                                  onSelectDraftStub(stubBodyHit.id)
                                 } else {
-                                  onSelectComponent(null)
+                                  val comp = hitTestComponent(worldDp, st.components)
+                                  if (comp != null) {
+                                    onSelectComponent(comp.id)
+                                  } else {
+                                    onSelectComponent(null)
+                                  }
                                 }
                               }
                             }
@@ -827,6 +1125,7 @@ fun WorkbenchScreen(
                         }
                       }
                       activeWireStart = null
+                      activeStubStart = null
                       activeWireDragDp = null
                       activeWireTraceDp = emptyList()
                       draggingCompId = null
@@ -869,11 +1168,25 @@ fun WorkbenchScreen(
                         val wirePaths = currentWirePaths
 
                         val hitTerm = hitTestTerminal(startWorldDp, terms)
+                        val hitStubEnd = if (hitTerm == null) {
+                          hitTestDraftStubEnd(startWorldDp, st.draftStubs)
+                        } else null
+
                         if (hitTerm != null) {
                           pendingTapTerminal = null
+                          pendingTapStub = null
                           activeWireStart = hitTerm
                           activeWireDragDp = screenPxToWorldDp(pos)
                           activeWireTraceDp = listOf(hitTerm.worldCenterDp, screenPxToWorldDp(pos))
+                        } else if (hitStubEnd != null) {
+                          pendingTapTerminal = null
+                          pendingTapStub = null
+                          activeStubStart = hitStubEnd
+                          activeWireDragDp = screenPxToWorldDp(pos)
+                          activeWireTraceDp = listOf(
+                            Offset(hitStubEnd.openEnd.x, hitStubEnd.openEnd.y),
+                            screenPxToWorldDp(pos),
+                          )
                         } else {
                           val selWire = st.wires.firstOrNull { it.id == st.selectedWireId }
                           var grabbedHandle = false
@@ -895,6 +1208,7 @@ fun WorkbenchScreen(
                               }
                               if (bestVertexIdx >= 0) {
                                 pendingTapTerminal = null
+                                pendingTapStub = null
                                 draggingWireHandle = DraggingWireHandle(
                                   wireId = selWire.id,
                                   interiorIndex = bestVertexIdx,
@@ -904,24 +1218,25 @@ fun WorkbenchScreen(
                                 )
                                 grabbedHandle = true
                               } else {
-                                val midHitR = 22f / zoomState.floatValue.coerceAtLeast(0.6f)
+                                // Grab ANY point along any segment of the selected wire (not just dead-center midpoint!)
+                                val segHitR = 20f / zoomState.floatValue.coerceAtLeast(0.6f)
                                 var bestSegIdx = -1
-                                var bestMidDist = midHitR
+                                var bestSegDist = segHitR
                                 for (seg in 0 until pts.lastIndex) {
-                                  val mid = Offset((pts[seg].x + pts[seg + 1].x) / 2f, (pts[seg].y + pts[seg + 1].y) / 2f)
-                                  val d = hypot(startWorldDp.x - mid.x, startWorldDp.y - mid.y)
-                                  if (d < bestMidDist) {
-                                    bestMidDist = d
+                                  val d = distPointToSegment(startWorldDp, pts[seg], pts[seg + 1])
+                                  if (d < bestSegDist) {
+                                    bestSegDist = d
                                     bestSegIdx = seg
                                   }
                                 }
                                 if (bestSegIdx >= 0) {
                                   pendingTapTerminal = null
+                                  pendingTapStub = null
                                   val p1 = pts[bestSegIdx]
                                   val p2 = pts[bestSegIdx + 1]
                                   val isHorizSeg = abs(p1.y - p2.y) <= abs(p1.x - p2.x)
                                   if (bestSegIdx > 0 && bestSegIdx < pts.lastIndex - 1) {
-                                    // Slide an existing interior horizontal/vertical segment orthogonally
+                                    // Slide an existing interior horizontal/vertical segment freely
                                     draggingWireHandle = DraggingWireHandle(
                                       wireId = selWire.id,
                                       interiorIndex = bestSegIdx - 1,
@@ -932,17 +1247,17 @@ fun WorkbenchScreen(
                                       slideHorizontal = isHorizSeg,
                                     )
                                   } else {
-                                    // Outer or straight segment: split into two orthogonal corners that slide cleanly
-                                    val midX = snapToGrid5((p1.x + p2.x) / 2f)
-                                    val midY = snapToGrid5((p1.y + p2.y) / 2f)
+                                    // Split outer or direct 2-point segment into a sliding orthogonal U-detour
+                                    val syInit = snapToWorkbenchGrid((p1.y + p2.y) / 2f).coerceAtLeast(15f)
+                                    val sxInit = snapToWorkbenchGrid((p1.x + p2.x) / 2f)
                                     val updatedInterior = interior.toMutableList()
                                     val insertIdx = bestSegIdx
                                     if (isHorizSeg) {
-                                      updatedInterior.add(insertIdx, Offset(midX, p1.y))
-                                      updatedInterior.add(insertIdx + 1, Offset(midX, p2.y))
+                                      updatedInterior.add(insertIdx, Offset(p1.x, syInit))
+                                      updatedInterior.add(insertIdx + 1, Offset(p2.x, syInit))
                                     } else {
-                                      updatedInterior.add(insertIdx, Offset(p1.x, midY))
-                                      updatedInterior.add(insertIdx + 1, Offset(p2.x, midY))
+                                      updatedInterior.add(insertIdx, Offset(sxInit, p1.y))
+                                      updatedInterior.add(insertIdx + 1, Offset(sxInit, p2.y))
                                     }
                                     draggingWireHandle = DraggingWireHandle(
                                       wireId = selWire.id,
@@ -953,7 +1268,8 @@ fun WorkbenchScreen(
                                       isSegmentSlide = true,
                                       slideHorizontal = isHorizSeg,
                                     )
-                                    onUpdateWireWaypoints(selWire.id, updatedInterior.map { WirePoint(it.x, it.y) }, false)
+                                    val initOrth = orthogonalizeWaypoints(startTermPos, endTermPos, updatedInterior)
+                                    onUpdateWireWaypoints(selWire.id, initOrth.map { WirePoint(it.x, it.y) }, false)
                                   }
                                   grabbedHandle = true
                                 }
@@ -965,6 +1281,7 @@ fun WorkbenchScreen(
                             val hitComp = hitTestComponent(startWorldDp, st.components)
                             if (hitComp != null) {
                               pendingTapTerminal = null
+                              pendingTapStub = null
                               draggingCompId = hitComp.id
                               onSelectComponent(hitComp.id)
                             }
@@ -978,19 +1295,19 @@ fun WorkbenchScreen(
                         val dxDp = with(density) { deltaPx.x.toDp().value } / curZoom
                         val dyDp = with(density) { deltaPx.y.toDp().value } / curZoom
                         when {
-                          activeWireStart != null -> {
+                          activeWireStart != null || activeStubStart != null -> {
                             val worldPos = screenPxToWorldDp(pos)
                             activeWireDragDp = worldPos
                             val last = activeWireTraceDp.lastOrNull()
-                            if (last == null || hypot(worldPos.x - last.x, worldPos.y - last.y) >= 10f) {
+                            if (last == null || hypot(worldPos.x - last.x, worldPos.y - last.y) >= 8f) {
                               activeWireTraceDp = activeWireTraceDp + worldPos
                             }
                           }
                           draggingWireHandle != null -> {
                             val handle = draggingWireHandle!!
                             val worldPos = screenPxToWorldDp(pos)
-                            val sx = snapToGrid5(worldPos.x.coerceIn(-1000f, 2400f))
-                            val sy = snapToGrid5(worldPos.y.coerceIn(15f, 2450f))
+                            val sx = snapToWorkbenchGrid(worldPos.x.coerceIn(-1000f, 2400f))
+                            val sy = snapToWorkbenchGrid(worldPos.y.coerceIn(15f, 2450f))
                             val updated = handle.interiorPoints.toMutableList()
                             if (handle.isSegmentSlide) {
                               val i1 = handle.interiorIndex
@@ -1070,8 +1387,9 @@ fun WorkbenchScreen(
             val gridStepPx = gridStepDp * pxPerDp * drawZoom
             val originXPx = drawPanDp.x * pxPerDp
             val originYPx = drawPanDp.y * pxPerDp
-            val minorStroke = (0.95f * pxPerDp).coerceAtLeast(1.3f)
-            val majorStroke = (1.3f * pxPerDp).coerceAtLeast(1.8f)
+            val minorStroke = (0.65f * pxPerDp).coerceAtLeast(1.0f)
+            val majorStroke = (1.25f * pxPerDp).coerceAtLeast(1.7f)
+            val minorGridColor = SimulubGridMinor.copy(alpha = 0.72f)
 
             var colIdx = kotlin.math.floor(-originXPx / gridStepPx).toInt()
             var gx = originXPx + colIdx * gridStepPx
@@ -1079,7 +1397,7 @@ fun WorkbenchScreen(
               if (gx >= -majorStroke) {
                 val isMajor = ((colIdx % 4) + 4) % 4 == 0
                 drawLine(
-                  color = if (isMajor) SimulubGridMajor else SimulubGridMinor,
+                  color = if (isMajor) SimulubGridMajor else minorGridColor,
                   start = Offset(gx, 0f),
                   end = Offset(gx, size.height),
                   strokeWidth = if (isMajor) majorStroke else minorStroke,
@@ -1095,7 +1413,7 @@ fun WorkbenchScreen(
               if (gy >= -majorStroke) {
                 val isMajor = ((rowIdx % 4) + 4) % 4 == 0
                 drawLine(
-                  color = if (isMajor) SimulubGridMajor else SimulubGridMinor,
+                  color = if (isMajor) SimulubGridMajor else minorGridColor,
                   start = Offset(0f, gy),
                   end = Offset(size.width, gy),
                   strokeWidth = if (isMajor) majorStroke else minorStroke,
@@ -1245,44 +1563,87 @@ fun WorkbenchScreen(
             )
           }
 
-          val startT = activeWireStart
-          val dragEndDp = activeWireDragDp
-          if (startT != null && dragEndDp != null) {
-            val previewWaypointsDp = simplifyDragTraceToWaypoints(
-              start = startT.worldCenterDp,
-              end = dragEndDp,
-              trace = activeWireTraceDp,
+          // Draw paused open-ended draft wire stubs
+          for (stub in state.draftStubs) {
+            val ptsDp = cachedDraftStubPaths[stub.id] ?: continue
+            val ptsPx = ptsDp.map { Offset(it.x * pxPerDp, it.y * pxPerDp) }
+            val isStubSel = stub.id == state.selectedDraftStubId || stub.id == pendingTapStub?.id || stub.id == activeStubStart?.id
+            val fromTerm = cachedTermMap[CircuitSimulator.nodeKey(stub.fromComponentId, stub.fromTerminalId)]
+            val stubIsControl = isControlWire(fromTerm, null, compById, state.customComponents)
+            val stubStrokePx = if (stubIsControl) 2.6f * pxPerDp else 5.2f * pxPerDp
+            drawCircuitWire(
+              pointsPx = ptsPx,
+              color = Color(stub.colorHex),
+              isPeStripe = stub.isPeStripe,
+              isEnergized = false,
+              isSelected = isStubSel,
+              strokePx = stubStrokePx,
             )
-            val existingSegments = wirePaths.values.flatMap { pts ->
-              (0 until pts.lastIndex).map { pts[it] to pts[it + 1] }
-            }
-            val previewPtsDp = if (previewWaypointsDp.isNotEmpty()) {
-              listOf(startT.worldCenterDp) + previewWaypointsDp.map { Offset(it.x, it.y) } + listOf(dragEndDp)
-            } else {
-              listOf(startT.worldCenterDp) +
-                computeAutoRouteInterior(
-                  start = startT.worldCenterDp,
-                  end = dragEndDp,
-                  components = state.components,
-                  fromCompId = startT.componentId,
-                  toCompId = "",
-                  occupiedSegments = existingSegments,
-                  customDefs = state.customComponents,
-                ) +
-                listOf(dragEndDp)
-            }
-            val hoverTarget = hitTestTerminal(dragEndDp, terms, startT.componentId, startT.terminalId)
+            // Connectable open brass/emerald splice tip
+            val tipPx = Offset(stub.openEnd.x * pxPerDp, stub.openEnd.y * pxPerDp)
+            drawCircle(
+              color = if (isStubSel) SimulubEmerald else Color(0xFFB45309),
+              radius = (if (isStubSel) 8.5f else 7.0f) * pxPerDp,
+              center = tipPx,
+            )
+            drawCircle(
+              color = Color(0xFFFDE68A),
+              radius = 3.8f * pxPerDp,
+              center = tipPx,
+            )
+          }
+
+          val startT = activeWireStart
+          val startS = activeStubStart
+          val dragAnchorDp = startT?.worldCenterDp ?: startS?.let { Offset(it.openEnd.x, it.openEnd.y) }
+          val dragEndDp = activeWireDragDp
+          if (dragAnchorDp != null && dragEndDp != null) {
+            val excludeComp = startT?.componentId ?: startS?.fromComponentId
+            val excludeTerm = startT?.terminalId ?: startS?.fromTerminalId
+            val hoverTarget = hitTestTerminal(dragEndDp, terms, excludeComp, excludeTerm)
+            val hoverStub = if (hoverTarget == null) {
+              hitTestDraftStubEnd(dragEndDp, state.draftStubs, excludeStubId = startS?.id)
+            } else null
+            val snappedEndDp = hoverTarget?.worldCenterDp
+              ?: hoverStub?.let { Offset(it.openEnd.x, it.openEnd.y) }
+              ?: Offset(
+                snapToWorkbenchGrid(dragEndDp.x).coerceIn(-1000f, 2400f),
+                snapToWorkbenchGrid(dragEndDp.y).coerceIn(15f, 2450f),
+              )
+            val previewWaypointsDp = traceToExactOrthogonalWaypoints(
+              start = dragAnchorDp,
+              end = snappedEndDp,
+              trace = activeWireTraceDp,
+              forStub = true,
+            )
+            val previewPtsDp = listOf(dragAnchorDp) + previewWaypointsDp.map { Offset(it.x, it.y) } + listOf(snappedEndDp)
             val previewControl = isControlWire(startT, hoverTarget, compById, state.customComponents)
             val previewStrokePx = if (previewControl) 2.6f * pxPerDp else 5.6f * pxPerDp
             val previewPtsPx = previewPtsDp.map { Offset(it.x * pxPerDp, it.y * pxPerDp) }
+            val activeHex = startS?.colorHex ?: state.selectedWireColor.colorHex
+            val activePe = startS?.isPeStripe ?: state.selectedWireColor.isPeStripe
             drawCircuitWire(
               pointsPx = previewPtsPx,
-              color = Color(state.selectedWireColor.colorHex),
-              isPeStripe = state.selectedWireColor.isPeStripe,
+              color = Color(activeHex),
+              isPeStripe = activePe,
               isEnergized = false,
               isSelected = true,
               strokePx = previewStrokePx,
             )
+            if (hoverTarget == null && hoverStub == null) {
+              // Show open splice tip preview where wire will pause if dropped here
+              val endPx = Offset(snappedEndDp.x * pxPerDp, snappedEndDp.y * pxPerDp)
+              drawCircle(
+                color = SimulubEmerald,
+                radius = 6.5f * pxPerDp,
+                center = endPx,
+              )
+              drawCircle(
+                color = Color.White,
+                radius = 2.8f * pxPerDp,
+                center = endPx,
+              )
+            }
           }
 
           // ── LAYER 3: Screw Terminals & Crisp Silkscreen Terminal Labels ON TOP ───────────
@@ -1353,8 +1714,10 @@ fun WorkbenchScreen(
           }
 
           // ── LAYER 4: Snap Ring, Live Terminal Pair Callout, Tap Ring & Wire Handles ───
-          if (startT != null && dragEndDp != null) {
-            val hoverTarget = hitTestTerminal(dragEndDp, terms, startT.componentId, startT.terminalId)
+          if (dragAnchorDp != null && dragEndDp != null) {
+            val excludeComp = startT?.componentId ?: startS?.fromComponentId
+            val excludeTerm = startT?.terminalId ?: startS?.fromTerminalId
+            val hoverTarget = hitTestTerminal(dragEndDp, terms, excludeComp, excludeTerm)
             if (hoverTarget != null) {
               val targetPx = Offset(hoverTarget.worldCenterDp.x * pxPerDp, hoverTarget.worldCenterDp.y * pxPerDp)
               drawCircle(
@@ -1362,14 +1725,33 @@ fun WorkbenchScreen(
                 radius = 16f * pxPerDp,
                 center = targetPx,
               )
+              val fromLabel = startT?.spec?.label ?: "Open Wire"
               drawTerminalSilkscreenTag(
                 measurer = measurer,
-                label = "${startT.spec.label} → ${hoverTarget.spec.label}",
+                label = "$fromLabel → ${hoverTarget.spec.label}",
                 center = Offset(targetPx.x, targetPx.y - 18f * pxPerDp),
                 tone = TerminalTone.NO,
                 fontSizeSp = 8.5f,
                 pxPerDp = pxPerDp,
               )
+            } else {
+              val hoverStub = hitTestDraftStubEnd(dragEndDp, state.draftStubs, excludeStubId = startS?.id)
+              if (hoverStub != null) {
+                val targetPx = Offset(hoverStub.openEnd.x * pxPerDp, hoverStub.openEnd.y * pxPerDp)
+                drawCircle(
+                  color = SimulubEmerald.copy(alpha = 0.45f),
+                  radius = 16f * pxPerDp,
+                  center = targetPx,
+                )
+                drawTerminalSilkscreenTag(
+                  measurer = measurer,
+                  label = "Join Wire",
+                  center = Offset(targetPx.x, targetPx.y - 18f * pxPerDp),
+                  tone = TerminalTone.NO,
+                  fontSizeSp = 8.5f,
+                  pxPerDp = pxPerDp,
+                )
+              }
             }
           }
 
@@ -1384,6 +1766,22 @@ fun WorkbenchScreen(
               color = SimulubEmerald,
               radius = 12f * pxPerDp,
               center = Offset(tapStart.worldCenterDp.x * pxPerDp, tapStart.worldCenterDp.y * pxPerDp),
+              style = Stroke(width = 2.5f * pxPerDp),
+            )
+          }
+
+          val tapStub = pendingTapStub
+          if (tapStub != null && !state.isRunning) {
+            val stubPx = Offset(tapStub.openEnd.x * pxPerDp, tapStub.openEnd.y * pxPerDp)
+            drawCircle(
+              color = SimulubEmerald.copy(alpha = 0.32f),
+              radius = 17f * pxPerDp,
+              center = stubPx,
+            )
+            drawCircle(
+              color = SimulubEmerald,
+              radius = 12f * pxPerDp,
+              center = stubPx,
               style = Stroke(width = 2.5f * pxPerDp),
             )
           }
@@ -1563,8 +1961,8 @@ fun WorkbenchScreen(
           }
         }
 
-        // Top-center floating badge when tap-to-wire first terminal is picked
-        if (!state.isRunning && pendingTapTerminal != null) {
+        // Top-center floating badge when tap-to-wire first terminal or paused stub is picked
+        if (!state.isRunning && (pendingTapTerminal != null || pendingTapStub != null)) {
           Surface(
             color = SimulubEmeraldDark,
             shape = RoundedCornerShape(20.dp),
@@ -1572,14 +1970,21 @@ fun WorkbenchScreen(
             modifier = Modifier
               .align(Alignment.TopCenter)
               .padding(top = 8.dp)
-              .clickable { pendingTapTerminal = null },
+              .clickable {
+                pendingTapTerminal = null
+                pendingTapStub = null
+              },
           ) {
             Row(
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
-                text = "Tap 2nd terminal to auto-wire (${pendingTapTerminal!!.spec.label})",
+                text = if (pendingTapStub != null) {
+                  "Tap a terminal or wire tip to join this open wire"
+                } else {
+                  "Tap 2nd terminal or wire tip to join (${pendingTapTerminal!!.spec.label})"
+                },
                 color = Color.White,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
@@ -1598,8 +2003,9 @@ fun WorkbenchScreen(
         // ── FLOATING CONTEXTUAL SELECTION TOOLBAR (Edit mode) ─────────────────
         val selectedComp = state.components.firstOrNull { it.id == state.selectedComponentId }
         val selectedWire = state.wires.firstOrNull { it.id == state.selectedWireId }
+        val selectedStub = state.draftStubs.firstOrNull { it.id == state.selectedDraftStubId }
 
-        if (!state.isRunning && (selectedComp != null || selectedWire != null)) {
+        if (!state.isRunning && (selectedComp != null || selectedWire != null || selectedStub != null)) {
           Surface(
             color = Color.White,
             shadowElevation = 6.dp,
@@ -1610,9 +2016,9 @@ fun WorkbenchScreen(
               .padding(bottom = 14.dp),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
               if (selectedComp != null) {
                 Text(
@@ -1621,18 +2027,18 @@ fun WorkbenchScreen(
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                IconButton(onClick = { onRotateComponent(selectedComp.id) }, modifier = Modifier.size(36.dp)) {
-                  Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate", tint = SimulubEmeraldDark)
+                IconButton(onClick = { onRotateComponent(selectedComp.id) }, modifier = Modifier.size(48.dp)) {
+                  Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { inspectingComponentId = selectedComp.id }, modifier = Modifier.size(36.dp)) {
-                  Icon(Icons.Rounded.Tune, contentDescription = "Edit component", tint = SimulubEmeraldDark)
+                IconButton(onClick = { inspectingComponentId = selectedComp.id }, modifier = Modifier.size(48.dp)) {
+                  Icon(Icons.Rounded.Tune, contentDescription = "Edit component", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { onDeleteComponent(selectedComp.id) }, modifier = Modifier.size(36.dp)) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete component", tint = SimulubAlertRed)
+                IconButton(onClick = { onDeleteComponent(selectedComp.id) }, modifier = Modifier.size(48.dp)) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete component", tint = SimulubAlertRed, modifier = Modifier.size(20.dp))
                 }
               } else if (selectedWire != null) {
                 Text(
-                  text = if (selectedWire.waypoints.isNotEmpty()) "Manual Wire (Drag handles)" else "Auto Wire (Drag to adjust)",
+                  text = if (selectedWire.waypoints.isNotEmpty()) "Manual Wire (Drag any section)" else "Auto Wire (Drag any section)",
                   fontSize = 12.sp,
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.padding(horizontal = 6.dp),
@@ -1640,16 +2046,39 @@ fun WorkbenchScreen(
                 IconButton(
                   onClick = { onAutoArrangeWire(selectedWire.id) },
                   modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .testTag("auto_arrange_wire_button"),
                 ) {
-                  Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto-arrange wire", tint = SimulubEmeraldDark)
+                  Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Auto-arrange wire", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { onRecolorWire(selectedWire.id) }, modifier = Modifier.size(36.dp)) {
-                  Icon(Icons.Rounded.Palette, contentDescription = "Apply active wire color", tint = SimulubEmeraldDark)
+                IconButton(onClick = { onRecolorWire(selectedWire.id) }, modifier = Modifier.size(48.dp)) {
+                  Icon(Icons.Rounded.Palette, contentDescription = "Apply active wire color", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { onDeleteWire(selectedWire.id) }, modifier = Modifier.size(36.dp)) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete wire", tint = SimulubAlertRed)
+                IconButton(
+                  onClick = { onDeleteWire(selectedWire.id) },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("delete_selected_wire_button"),
+                ) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete wire", tint = SimulubAlertRed, modifier = Modifier.size(20.dp))
+                }
+              } else if (selectedStub != null) {
+                Text(
+                  text = "Open Wire Tip (Drag tip to join)",
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier.padding(horizontal = 6.dp),
+                )
+                IconButton(
+                  onClick = {
+                    pendingTapStub = null
+                    onDeleteDraftStub(selectedStub.id)
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("delete_draft_stub_button"),
+                ) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete open wire stub", tint = SimulubAlertRed, modifier = Modifier.size(20.dp))
                 }
               }
             }
@@ -2198,7 +2627,16 @@ private fun buildWirePathsMap(
   return result
 }
 
-private fun snapToGrid5(value: Float): Float = round(value / 5f) * 5f
+private fun buildDraftStubPoints(
+  stub: DraftWireStub,
+  termMap: Map<String, ResolvedTerminal>,
+): List<Offset> {
+  val start = termMap[CircuitSimulator.nodeKey(stub.fromComponentId, stub.fromTerminalId)]?.worldCenterDp
+    ?: return emptyList()
+  val end = Offset(stub.openEnd.x, stub.openEnd.y)
+  val interior = orthogonalizeWaypoints(start, end, stub.waypoints.map { Offset(it.x, it.y) })
+  return listOf(start) + interior + listOf(end)
+}
 
 private fun computeAutoRouteInterior(
   start: Offset,
@@ -2233,9 +2671,9 @@ private fun computeAutoRouteInterior(
     candidates.add(emptyList())
   }
 
-  val baseMidY = snapToGrid5((start.y + end.y) / 2f)
-  val baseMidX = snapToGrid5((start.x + end.x) / 2f)
-  val laneOffsets = listOf(0f, -12f, 12f, -24f, 24f, -36f, 36f, -48f, 48f)
+  val baseMidY = snapToWorkbenchGrid((start.y + end.y) / 2f)
+  val baseMidX = snapToWorkbenchGrid((start.x + end.x) / 2f)
+  val laneOffsets = listOf(0f, -12.5f, 12.5f, -25f, 25f, -37.5f, 37.5f, -50f, 50f)
 
   // Staggered horizontal-split Z-routes (enter top/bottom screw terminals vertically!)
   for (off in laneOffsets) {
@@ -2243,7 +2681,7 @@ private fun computeAutoRouteInterior(
     candidates += listOf(Offset(start.x, ly), Offset(end.x, ly))
   }
   // Staggered vertical-split Z-routes
-  for (off in listOf(0f, -12f, 12f, -24f, 24f, -36f, 36f)) {
+  for (off in listOf(0f, -12.5f, 12.5f, -25f, 25f, -37.5f, 37.5f)) {
     val lx = baseMidX + off
     candidates += listOf(Offset(lx, start.y), Offset(lx, end.y))
   }
@@ -2253,22 +2691,22 @@ private fun computeAutoRouteInterior(
 
   // Staggered obstacle detours (including clean vertical-exit side detours from top power bus)
   for (box in obstacles) {
-    for (shift in listOf(0f, -12f, -24f)) {
-      val topY = snapToGrid5(box[1] - 16f + shift).coerceAtLeast(18f)
-      val botY = snapToGrid5(box[3] + 22f - shift)
-      val leftX = snapToGrid5(box[0] - 16f + shift)
-      val rightX = snapToGrid5(box[2] + 16f - shift)
+    for (shift in listOf(0f, -12.5f, -25f)) {
+      val topY = snapToWorkbenchGrid(box[1] - 16f + shift).coerceAtLeast(18f)
+      val botY = snapToWorkbenchGrid(box[3] + 22f - shift)
+      val leftX = snapToWorkbenchGrid(box[0] - 16f + shift)
+      val rightX = snapToWorkbenchGrid(box[2] + 16f - shift)
       candidates += listOf(Offset(start.x, topY), Offset(end.x, topY))
       candidates += listOf(Offset(start.x, botY), Offset(end.x, botY))
       candidates += listOf(Offset(leftX, start.y), Offset(leftX, end.y))
       candidates += listOf(Offset(rightX, start.y), Offset(rightX, end.y))
       if (start.y < 70f) {
-        val busLeadY = snapToGrid5(start.y + 20f - shift * 0.5f)
+        val busLeadY = snapToWorkbenchGrid(start.y + 18f - shift * 0.5f)
         candidates += listOf(Offset(start.x, busLeadY), Offset(leftX, busLeadY), Offset(leftX, end.y))
         candidates += listOf(Offset(start.x, busLeadY), Offset(rightX, busLeadY), Offset(rightX, end.y))
       }
       if (end.y < 70f) {
-        val busLeadY = snapToGrid5(end.y + 20f - shift * 0.5f)
+        val busLeadY = snapToWorkbenchGrid(end.y + 18f - shift * 0.5f)
         candidates += listOf(Offset(leftX, start.y), Offset(leftX, busLeadY), Offset(end.x, busLeadY))
         candidates += listOf(Offset(rightX, start.y), Offset(rightX, busLeadY), Offset(end.x, busLeadY))
       }
@@ -2422,59 +2860,69 @@ private fun collapseCollinearAndTiny(
   return if (full.size <= 2) emptyList() else full.subList(1, full.lastIndex).toList()
 }
 
-private fun simplifyDragTraceToWaypoints(
+private fun rdpSimplify(points: List<Offset>, epsilon: Float): List<Offset> {
+  if (points.size <= 2) return points
+  var maxDist = 0f
+  var index = 0
+  val first = points.first()
+  val last = points.last()
+  for (i in 1 until points.lastIndex) {
+    val d = distPointToSegment(points[i], first, last)
+    if (d > maxDist) {
+      maxDist = d
+      index = i
+    }
+  }
+  return if (maxDist > epsilon) {
+    val left = rdpSimplify(points.subList(0, index + 1), epsilon)
+    val right = rdpSimplify(points.subList(index, points.size), epsilon)
+    left.dropLast(1) + right
+  } else {
+    listOf(first, last)
+  }
+}
+
+private fun traceToExactOrthogonalWaypoints(
   start: Offset,
   end: Offset,
   trace: List<Offset>,
+  forStub: Boolean = false,
 ): List<WirePoint> {
-  if (trace.size < 2) return emptyList()
+  if (trace.size < 2) {
+    return if (forStub && abs(end.x - start.x) > 8f && abs(end.y - start.y) > 8f) {
+      listOf(WirePoint(snapToWorkbenchGrid(start.x), snapToWorkbenchGrid(end.y).coerceAtLeast(15f)))
+    } else {
+      emptyList()
+    }
+  }
   var maxDeviation = 0f
-  var peak = trace.first()
   for (pt in trace) {
     val d = distPointToSegment(pt, start, end)
-    if (d > maxDeviation) {
-      maxDeviation = d
-      peak = pt
-    }
+    if (d > maxDeviation) maxDeviation = d
   }
-  // Normal finger drags (< 48dp wobble) use clean 90-degree auto-routing instead of jagged finger points
-  if (maxDeviation < 48f) return emptyList()
+  // Quick straight terminal-to-terminal swipes auto-route cleanly unless user guided a detour (>= 22dp)
+  if (!forStub && maxDeviation < 22f) return emptyList()
 
-  val px = snapToGrid5(peak.x)
-  val py = snapToGrid5(peak.y).coerceAtLeast(18f)
-  val minX = minOf(start.x, end.x)
-  val maxX = maxOf(start.x, end.x)
-  val minY = minOf(start.y, end.y)
-  val maxY = maxOf(start.y, end.y)
-  val horizExcursion = maxOf(0f, minX - px, px - maxX)
-  val vertExcursion = maxOf(0f, minY - py, py - maxY)
-
-  val rawOrthogonal = if (vertExcursion > horizExcursion && vertExcursion >= 24f) {
-    listOf(Offset(start.x, py), Offset(end.x, py))
-  } else if (horizExcursion >= 24f) {
-    when {
-      start.y < 70f -> {
-        val leadY = snapToGrid5(start.y + 20f)
-        listOf(Offset(start.x, leadY), Offset(px, leadY), Offset(px, end.y))
-      }
-      end.y < 70f -> {
-        val leadY = snapToGrid5(end.y + 20f)
-        listOf(Offset(px, start.y), Offset(px, leadY), Offset(end.x, leadY))
-      }
-      else -> listOf(Offset(px, start.y), Offset(px, end.y))
+  val fullTrace = listOf(start) + trace + listOf(end)
+  val simplified = rdpSimplify(fullTrace, epsilon = 18f)
+  val rawInterior = simplified.drop(1).dropLast(1).map { pt ->
+    Offset(
+      snapToWorkbenchGrid(pt.x).coerceIn(-1000f, 2400f),
+      snapToWorkbenchGrid(pt.y).coerceIn(15f, 2450f),
+    )
+  }
+  val seed = if (rawInterior.isEmpty() && forStub && abs(end.x - start.x) > 8f && abs(end.y - start.y) > 8f) {
+    val probe = trace.getOrNull(trace.size / 2) ?: end
+    if (abs(probe.y - start.y) >= abs(probe.x - start.x)) {
+      listOf(Offset(start.x, snapToWorkbenchGrid(end.y).coerceAtLeast(15f)))
+    } else {
+      listOf(Offset(snapToWorkbenchGrid(end.x), start.y))
     }
   } else {
-    val midX = (start.x + end.x) / 2f
-    val midY = (start.y + end.y) / 2f
-    if (abs(px - midX) >= abs(py - midY)) {
-      listOf(Offset(px, start.y), Offset(px, end.y))
-    } else {
-      listOf(Offset(start.x, py), Offset(end.x, py))
-    }
+    rawInterior
   }
-
-  val clean = collapseCollinearAndTiny(start, end, rawOrthogonal)
-  return clean.take(8).map { WirePoint(it.x, it.y) }
+  val clean = orthogonalizeWaypoints(start, end, seed)
+  return clean.take(10).map { WirePoint(it.x, it.y) }
 }
 
 private fun isControlWire(

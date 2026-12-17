@@ -80,14 +80,122 @@ object CustomComponentImageStore {
   suspend fun cleanBackgroundAndCrop(bitmap: Bitmap): Bitmap = withContext(Dispatchers.Default) {
     val src = scaleBitmapDown(bitmap, 720)
     val argb = if (src.config == Bitmap.Config.ARGB_8888) src else src.copy(Bitmap.Config.ARGB_8888, false)
+    val initialMask = computeBackgroundMaskAndMedian(argb)
+    val deskewed = autoDeskewIfTilted(argb, initialMask.isBg, initialMask.medR, initialMask.medG, initialMask.medB)
+    val mask = if (deskewed !== argb) computeBackgroundMaskAndMedian(deskewed) else initialMask
+
+    val w = deskewed.width
+    val h = deskewed.height
+    if (w < 8 || h < 8) return@withContext deskewed
+
+    val pixels = mask.pixels
+    val isBg = mask.isBg
+    val medR = mask.medR
+    val medG = mask.medG
+    val medB = mask.medB
+
+    var minX = w
+    var minY = h
+    var maxX = -1
+    var maxY = -1
+    var fgCount = 0
+    for (y in 0 until h) {
+      val rowOff = y * w
+      for (x in 0 until w) {
+        val idx = rowOff + x
+        val a = (pixels[idx] ushr 24) and 0xFF
+        if (!isBg[idx] && a >= 24) {
+          fgCount++
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+
+    val fgW = maxX - minX + 1
+    val fgH = maxY - minY + 1
+    val validFg = maxX >= minX &&
+      fgCount >= (w * h) / 36 &&
+      fgW >= w / 8 &&
+      fgH >= h / 8
+
+    if (!validFg) {
+      return@withContext deskewed
+    }
+
+    val outPixels = pixels.copyOf()
+    for (y in 0 until h) {
+      val rowOff = y * w
+      for (x in 0 until w) {
+        val idx = rowOff + x
+        if (isBg[idx]) {
+          outPixels[idx] = 0x00000000
+        } else {
+          val touchesBg = (x > 0 && isBg[idx - 1]) ||
+            (x + 1 < w && isBg[idx + 1]) ||
+            (y > 0 && isBg[idx - w]) ||
+            (y + 1 < h && isBg[idx + w])
+          if (touchesBg) {
+            val c = outPixels[idx]
+            val distSq = colorDistSq(c, medR, medG, medB)
+            if (distSq <= 42 * 42) {
+              val oldA = (c ushr 24) and 0xFF
+              val newA = ((distSq * oldA) / (42 * 42)).coerceIn(40, oldA)
+              outPixels[idx] = (newA shl 24) or (c and 0x00FFFFFF)
+            }
+          }
+        }
+      }
+    }
+
+    val pad = maxOf(2, minOf(fgW, fgH) / 56)
+    val cropLeft = (minX - pad).coerceAtLeast(0)
+    val cropTop = (minY - pad).coerceAtLeast(0)
+    val cropRight = (maxX + pad).coerceAtMost(w - 1)
+    val cropBottom = (maxY + pad).coerceAtMost(h - 1)
+    val cropW = (cropRight - cropLeft + 1).coerceAtLeast(1)
+    val cropH = (cropBottom - cropTop + 1).coerceAtLeast(1)
+
+    val croppedPixels = IntArray(cropW * cropH)
+    for (row in 0 until cropH) {
+      System.arraycopy(
+        outPixels,
+        (cropTop + row) * w + cropLeft,
+        croppedPixels,
+        row * cropW,
+        cropW,
+      )
+    }
+
+    Bitmap.createBitmap(croppedPixels, cropW, cropH, Bitmap.Config.ARGB_8888)
+  }
+
+  private class BgMaskResult(
+    val pixels: IntArray,
+    val isBg: BooleanArray,
+    val medR: Int,
+    val medG: Int,
+    val medB: Int,
+  )
+
+  private fun colorDistSq(c: Int, r2: Int, g2: Int, b2: Int): Int {
+    val dr = ((c ushr 16) and 0xFF) - r2
+    val dg = ((c ushr 8) and 0xFF) - g2
+    val db = (c and 0xFF) - b2
+    return dr * dr + dg * dg + db * db
+  }
+
+  private fun computeBackgroundMaskAndMedian(argb: Bitmap): BgMaskResult {
     val w = argb.width
     val h = argb.height
-    if (w < 8 || h < 8) return@withContext argb
-
     val pixels = IntArray(w * h)
     argb.getPixels(pixels, 0, w, 0, 0, w, h)
+    if (w < 8 || h < 8) {
+      return BgMaskResult(pixels, BooleanArray(w * h), 255, 255, 255)
+    }
 
-    // Sample perimeter pixels to estimate dominant backdrop color via RGB histograms
     val histR = IntArray(256)
     val histG = IntArray(256)
     val histB = IntArray(256)
@@ -128,155 +236,157 @@ object CustomComponentImageStore {
     val medR = histMedian(histR, borderCount)
     val medG = histMedian(histG, borderCount)
     val medB = histMedian(histB, borderCount)
-
-    fun colorDistSq(c: Int, r2: Int, g2: Int, b2: Int): Int {
-      val dr = ((c ushr 16) and 0xFF) - r2
-      val dg = ((c ushr 8) and 0xFF) - g2
-      val db = (c and 0xFF) - b2
-      return dr * dr + dg * dg + db * db
-    }
+    val pureWhiteBackdrop = medR >= 242 && medG >= 242 && medB >= 242
+    val maxMedSqStrong = if (pureWhiteBackdrop) 22 * 22 else 34 * 34
+    val maxMedSqLoose = if (pureWhiteBackdrop) 32 * 32 else 54 * 54
+    val seedDistSq = if (pureWhiteBackdrop) 28 * 28 else 50 * 50
 
     val isBg = BooleanArray(w * h)
-    // Only run flood-fill background removal if image isn't already predominantly transparent
-    if (transparentBorderCount < (w + h)) {
-      val queue = IntArray(w * h)
-      var head = 0
-      var tail = 0
+    if (transparentBorderCount >= (w + h)) {
+      for (i in pixels.indices) {
+        if (((pixels[i] ushr 24) and 0xFF) < 40) isBg[i] = true
+      }
+      return BgMaskResult(pixels, isBg, medR, medG, medB)
+    }
 
-      fun trySeed(idx: Int) {
-        if (isBg[idx]) return
-        val c = pixels[idx]
-        val a = (c ushr 24) and 0xFF
-        if (a < 40 || colorDistSq(c, medR, medG, medB) <= 50 * 50) {
-          isBg[idx] = true
-          queue[tail++] = idx
+    val queue = IntArray(w * h)
+    var head = 0
+    var tail = 0
+
+    fun trySeed(idx: Int) {
+      if (isBg[idx]) return
+      val c = pixels[idx]
+      val a = (c ushr 24) and 0xFF
+      if (a < 40 || colorDistSq(c, medR, medG, medB) <= seedDistSq) {
+        isBg[idx] = true
+        queue[tail++] = idx
+      }
+    }
+
+    for (x in 0 until w) {
+      trySeed(x)
+      trySeed((h - 1) * w + x)
+    }
+    for (y in 1 until h - 1) {
+      trySeed(y * w)
+      trySeed(y * w + (w - 1))
+    }
+
+    while (head < tail) {
+      val cur = queue[head++]
+      val cx = cur % w
+      val cy = cur / w
+      val pColor = pixels[cur]
+      val pr = (pColor ushr 16) and 0xFF
+      val pg = (pColor ushr 8) and 0xFF
+      val pb = pColor and 0xFF
+
+      fun visit(nx: Int, ny: Int) {
+        val nIdx = ny * w + nx
+        if (isBg[nIdx]) return
+        val nc = pixels[nIdx]
+        val na = (nc ushr 24) and 0xFF
+        if (na < 40) {
+          isBg[nIdx] = true
+          queue[tail++] = nIdx
+          return
+        }
+        val dMedSq = colorDistSq(nc, medR, medG, medB)
+        val dParentSq = colorDistSq(nc, pr, pg, pb)
+        val accept = (dMedSq <= maxMedSqStrong && dParentSq <= 18 * 18) ||
+          (dMedSq <= maxMedSqLoose && dParentSq <= 10 * 10)
+        if (accept) {
+          isBg[nIdx] = true
+          queue[tail++] = nIdx
         }
       }
 
-      for (x in 0 until w) {
-        trySeed(x)
-        trySeed((h - 1) * w + x)
-      }
-      for (y in 1 until h - 1) {
-        trySeed(y * w)
-        trySeed(y * w + (w - 1))
-      }
-
-      while (head < tail) {
-        val cur = queue[head++]
-        val cx = cur % w
-        val cy = cur / w
-        val pColor = pixels[cur]
-        val pr = (pColor ushr 16) and 0xFF
-        val pg = (pColor ushr 8) and 0xFF
-        val pb = pColor and 0xFF
-
-        fun visit(nx: Int, ny: Int) {
-          val nIdx = ny * w + nx
-          if (isBg[nIdx]) return
-          val nc = pixels[nIdx]
-          val na = (nc ushr 24) and 0xFF
-          if (na < 40) {
-            isBg[nIdx] = true
-            queue[tail++] = nIdx
-            return
-          }
-          val dMedSq = colorDistSq(nc, medR, medG, medB)
-          val dParentSq = colorDistSq(nc, pr, pg, pb)
-          // Stop cleanly at object outlines while smoothly traversing shaded studio backdrops
-          val accept = (dMedSq <= 34 * 34 && dParentSq <= 18 * 18) ||
-            (dMedSq <= 54 * 54 && dParentSq <= 11 * 11)
-          if (accept) {
-            isBg[nIdx] = true
-            queue[tail++] = nIdx
-          }
-        }
-
-        if (cx > 0) visit(cx - 1, cy)
-        if (cx + 1 < w) visit(cx + 1, cy)
-        if (cy > 0) visit(cx, cy - 1)
-        if (cy + 1 < h) visit(cx, cy + 1)
-      }
+      if (cx > 0) visit(cx - 1, cy)
+      if (cx + 1 < w) visit(cx + 1, cy)
+      if (cy > 0) visit(cx, cy - 1)
+      if (cy + 1 < h) visit(cx, cy + 1)
     }
 
-    // Measure remaining foreground bounds; abort bg wipe if flood fill ate > 94% of image
-    var minX = w
-    var minY = h
-    var maxX = -1
-    var maxY = -1
-    var fgCount = 0
-    for (y in 0 until h) {
-      val rowOff = y * w
-      for (x in 0 until w) {
-        val idx = rowOff + x
-        val a = (pixels[idx] ushr 24) and 0xFF
-        if (!isBg[idx] && a >= 24) {
-          fgCount++
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-          if (y < minY) minY = y
-          if (y > maxY) maxY = y
-        }
+    return BgMaskResult(pixels, isBg, medR, medG, medB)
+  }
+
+  private fun autoDeskewIfTilted(
+    bitmap: Bitmap,
+    isBg: BooleanArray,
+    medR: Int,
+    medG: Int,
+    medB: Int,
+  ): Bitmap {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 40 || h < 40) return bitmap
+
+    val pixels = IntArray(w * h)
+    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    fun luma(x: Int, y: Int): Int {
+      val c = pixels[y * w + x]
+      val r = (c ushr 16) and 0xFF
+      val g = (c ushr 8) and 0xFF
+      val b = c and 0xFF
+      return (r * 30 + g * 59 + b * 11) / 100
+    }
+
+    val hist = FloatArray(90) // bins for [-45..+44] deg
+    var samples = 0
+    for (y in 2 until h - 2 step 2) {
+      for (x in 2 until w - 2 step 2) {
+        val idx = y * w + x
+        if (isBg[idx]) continue
+        val gx = (luma(x + 1, y - 1) + 2 * luma(x + 1, y) + luma(x + 1, y + 1)) -
+          (luma(x - 1, y - 1) + 2 * luma(x - 1, y) + luma(x - 1, y + 1))
+        val gy = (luma(x - 1, y + 1) + 2 * luma(x, y + 1) + luma(x + 1, y + 1)) -
+          (luma(x - 1, y - 1) + 2 * luma(x, y - 1) + luma(x + 1, y - 1))
+        val mag = kotlin.math.abs(gx) + kotlin.math.abs(gy)
+        if (mag < 65) continue
+        var deg = Math.toDegrees(kotlin.math.atan2(gy.toDouble(), gx.toDouble()))
+        while (deg <= -45.0) deg += 90.0
+        while (deg > 45.0) deg -= 90.0
+        val bin = (kotlin.math.round(deg).toInt() + 45).coerceIn(0, 89)
+        hist[bin] += mag.toFloat()
+        samples++
       }
     }
+    if (samples < 120) return bitmap
 
-    val fgW = maxX - minX + 1
-    val fgH = maxY - minY + 1
-    val validFg = maxX >= minX &&
-      fgCount >= (w * h) / 30 &&
-      fgW >= w / 8 &&
-      fgH >= h / 8
-
-    if (!validFg) {
-      return@withContext argb
-    }
-
-    val outPixels = pixels.copyOf()
-    for (y in 0 until h) {
-      val rowOff = y * w
-      for (x in 0 until w) {
-        val idx = rowOff + x
-        if (isBg[idx]) {
-          outPixels[idx] = 0x00000000
-        } else {
-          // Soft-feather 1px border halo pixels that resemble the backdrop color
-          val touchesBg = (x > 0 && isBg[idx - 1]) ||
-            (x + 1 < w && isBg[idx + 1]) ||
-            (y > 0 && isBg[idx - w]) ||
-            (y + 1 < h && isBg[idx + w])
-          if (touchesBg) {
-            val c = outPixels[idx]
-            val distSq = colorDistSq(c, medR, medG, medB)
-            if (distSq <= 44 * 44) {
-              val oldA = (c ushr 24) and 0xFF
-              val newA = ((distSq * oldA) / (44 * 44)).coerceIn(40, oldA)
-              outPixels[idx] = (newA shl 24) or (c and 0x00FFFFFF)
-            }
-          }
-        }
+    var bestBin = 45
+    var bestScore = -1f
+    var totalScore = 0f
+    for (b in 0 until 90) {
+      totalScore += hist[b]
+      val s = hist[b] +
+        (if (b > 0) hist[b - 1] * 0.5f else 0f) +
+        (if (b < 89) hist[b + 1] * 0.5f else 0f)
+      if (s > bestScore) {
+        bestScore = s
+        bestBin = b
       }
     }
-
-    val pad = maxOf(3, minOf(fgW, fgH) / 48)
-    val cropLeft = (minX - pad).coerceAtLeast(0)
-    val cropTop = (minY - pad).coerceAtLeast(0)
-    val cropRight = (maxX + pad).coerceAtMost(w - 1)
-    val cropBottom = (maxY + pad).coerceAtMost(h - 1)
-    val cropW = (cropRight - cropLeft + 1).coerceAtLeast(1)
-    val cropH = (cropBottom - cropTop + 1).coerceAtLeast(1)
-
-    val croppedPixels = IntArray(cropW * cropH)
-    for (row in 0 until cropH) {
-      System.arraycopy(
-        outPixels,
-        (cropTop + row) * w + cropLeft,
-        croppedPixels,
-        row * cropW,
-        cropW,
-      )
+    val tiltDeg = bestBin - 45
+    val avgPerBin = totalScore / 90f
+    if (kotlin.math.abs(tiltDeg) !in 2..32 || bestScore < avgPerBin * 4.5f) {
+      return bitmap
     }
 
-    Bitmap.createBitmap(croppedPixels, cropW, cropH, Bitmap.Config.ARGB_8888)
+    val matrix = Matrix().apply { postRotate(-tiltDeg.toFloat()) }
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, w, h, matrix, true)
+    // Fill newly exposed rotated corners with backdrop color so flood-fill wipes them cleanly
+    val rw = rotated.width
+    val rh = rotated.height
+    val rPixels = IntArray(rw * rh)
+    rotated.getPixels(rPixels, 0, rw, 0, 0, rw, rh)
+    val bgOpaque = (0xFF shl 24) or (medR shl 16) or (medG shl 8) or medB
+    for (i in rPixels.indices) {
+      if (((rPixels[i] ushr 24) and 0xFF) < 200) {
+        rPixels[i] = bgOpaque
+      }
+    }
+    rotated.setPixels(rPixels, 0, rw, 0, 0, rw, rh)
+    return rotated
   }
 
   suspend fun saveComponentBitmap(context: Context, defId: String, bitmap: Bitmap): String =

@@ -9,8 +9,10 @@ import com.example.model.TerminalTone
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
@@ -27,6 +29,7 @@ import org.json.JSONObject
 private const val TAG = "ComponentAnalyzer"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val IMAGE_GEN_TIMEOUT_MS = 50_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -69,8 +72,8 @@ class ComponentPhotoAnalyzer {
     properties = mapOf(
       "id" to Schema.string(description = "Unique short ID without slashes or spaces, e.g. 1L1, A1, 95, 1, 2"),
       "label" to Schema.string(description = "Silkscreen terminal label printed on hardware, e.g. 1/L1, A1, 13NO, 95, 1"),
-      "rx" to Schema.double(description = "Normalized horizontal center 0.0 (left image edge) to 1.0 (right image edge) of this screw/lug terminal"),
-      "ry" to Schema.double(description = "Normalized vertical center 0.0 (top image edge) to 1.0 (bottom image edge) of this screw/lug terminal"),
+      "x1000" to Schema.integer(description = "Integer X coordinate 0 (left image edge) to 1000 (right image edge) at the exact center of the physical metal screw/hole/pin"),
+      "y1000" to Schema.integer(description = "Integer Y coordinate 0 (top image edge) to 1000 (bottom image edge) at the exact center of the physical metal screw/hole/pin"),
       "tone" to Schema.enumeration(
         values = listOf("LINE", "NEUTRAL", "PE", "NC", "NO", "COIL", "COMMON"),
         description = "Functional terminal color category",
@@ -115,12 +118,14 @@ class ComponentPhotoAnalyzer {
       pushbuttons, switches, pilot lamps, terminal blocks, meters, motors) so a wiring simulator can
       place interactive screw/wire connection points directly on the exact screw terminals visible in the photo.
 
-      CRITICAL RULES FOR TERMINAL COORDINATES:
-      - rx is normalized X from 0.0 (left edge of image) to 1.0 (right edge of image).
-      - ry is normalized Y from 0.0 (top edge of image) to 1.0 (bottom edge of image).
-      - Place every (rx, ry) precisely at the CENTER of the physical metal screw head / lug hole / wiring pin in the photo.
-      - Include ALL functional wiring terminals visible (e.g. 1/L1, 3/L2, 5/L3, 2/T1, 4/T2, 6/T3, A1, A2, NO/NC auxiliary contacts, 95-98, or 8-pin octal numbers 1..8).
-      - If duplicate coil pins appear top and bottom (like A1/A2 on NXC contactors), pick the primary clearly visible coil screws or expose top A1/A2 once cleanly.
+      CRITICAL RULES FOR TERMINAL COORDINATES (0..1000 PIXEL GRID):
+      - Measure x1000 from 0 (very left pixel edge of image) to 1000 (very right pixel edge of image).
+      - Measure y1000 from 0 (very top pixel edge of image) to 1000 (very bottom pixel edge of image).
+      - Place EVERY (x1000, y1000) DEAD-CENTER on the physical circular metal screw head, dark cable-entry hole, or copper prong/pin itself — NEVER on the printed silkscreen number/text printed above or below the screw!
+      - Example: if screw heads sit at y1000=620 and printed labels "98 97 96 95" sit at y1000=740, you MUST output y1000=620 (the screws), NOT 740!
+      - Check the alignment of each row of terminals carefully (evenly spaced left-to-right columns share exact x1000 alignment; top row shares similar y1000; bottom row shares similar y1000).
+      - Include ALL functional wiring terminals visible (e.g. 1/L1, 3/L2, 5/L3, 2/T1, 4/T2, 6/T3, A1, A2, NO/NC auxiliary contacts, 95-98, or 8-pin octal pins).
+      - If duplicate coil pins appear top and bottom (like A1/A2 on NXC contactors), expose primary clearly visible coil screws cleanly once.
       - Classify tone carefully: LINE for power L/T poles, COIL for A1/A2/X1/X2/coil pins 2 & 7, NO for normally-open pins, NC for normally-closed pins, COMMON for COM/1/8/15, NEUTRAL for N, PE for earth.
       - Ensure idleLinks and activeLinks only reference valid IDs present in terminals[].
       """.trimIndent(),
@@ -142,11 +147,20 @@ class ComponentPhotoAnalyzer {
     )
 
   private val primaryModel by lazy {
-    createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.MEDIUM)
   }
 
   private val fallbackModel by lazy {
     createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+  }
+
+  private val imageBlockModel by lazy {
+    Firebase.ai.generativeModel(
+      modelName = "gemini-nano-banana-2.1",
+      generationConfig = generationConfig {
+        responseModalities = listOf(ResponseModality.IMAGE)
+      },
+    )
   }
 
   private fun isTransientAiFailure(e: Exception): Boolean {
@@ -183,6 +197,53 @@ class ComponentPhotoAnalyzer {
     return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
   }
 
+  suspend fun generateCleanComponentBlock(
+    inputBitmap: Bitmap,
+    userHint: String = "",
+  ): Result<Bitmap> {
+    return try {
+      val hintNote = if (userHint.isNotBlank()) {
+        "Component note: ${userHint.trim()}."
+      } else {
+        ""
+      }
+      val prompt = content {
+        image(inputBitmap)
+        text(
+          """
+          Look carefully at this electrical hardware component photo.
+          $hintNote
+          Create a clean, crisp, front-facing flat 2D technical/CAD block graphic illustration of this exact electrical component on a solid pure white (#FFFFFF) background.
+          - Straighten any tilt, rotation, or angled perspective so the device stands perfectly upright, level, and orthographic from the front.
+          - Apply a clean industrial simulator CAD block look (sharp molded housing lines, crisp smooth shading, legible printed labels and ratings, clear switches/dials/LEDs, and every screw terminal hole / brass terminal screw clearly visible in its exact real position).
+          - Remove all background objects, hands, loose wires, desk textures, and cast shadows — ONLY the component isolated cleanly on solid #FFFFFF pure white background.
+          """.trimIndent(),
+        )
+      }
+      val response = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+        imageBlockModel.generateContent(prompt)
+      }
+      val outBitmap = response.candidates.firstOrNull()
+        ?.content?.parts
+        ?.filterIsInstance<ImagePart>()
+        ?.firstOrNull()
+        ?.image
+      if (outBitmap != null) {
+        Result.success(outBitmap)
+      } else {
+        Result.failure(IllegalStateException("AI image generator did not return a component block image."))
+      }
+    } catch (e: TimeoutCancellationException) {
+      Log.e(TAG, "AI block image generation timed out", e)
+      Result.failure(IllegalStateException("AI block rendering timed out. You can retry or detect pins directly on your photo.", e))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "AI block image generation failed", e)
+      Result.failure(e)
+    }
+  }
+
   suspend fun analyzePhoto(
     bitmap: Bitmap,
     userHint: String = "",
@@ -197,9 +258,9 @@ class ComponentPhotoAnalyzer {
         image(bitmap)
         text(
           """
-          Analyze this electrical component photo.
+          Analyze this cropped, upright electrical component image.
           $hintClause
-          Return the component metadata, exact normalized (rx, ry) terminal coordinates centered on every screw/lug/wire terminal visible in the image, and its internal switching logic (coilPinA/B, idleLinks, activeLinks).
+          Return the component metadata, exact integer (x1000, y1000) coordinates (0..1000 across the cropped image width/height) centered DEAD-ON every physical screw head, wire bore hole, or metal terminal pin (not on nearby printed text labels), plus internal switching logic (coilPinA/B, idleLinks, activeLinks).
           """.trimIndent(),
         )
       }
@@ -252,8 +313,17 @@ class ComponentPhotoAnalyzer {
             }
             usedIds += uniqueId
             val label = t.optString("label").trim().ifBlank { uniqueId }.take(10)
-            val rx = t.optDouble("rx", 0.5).toFloat().coerceIn(0.03f, 0.97f)
-            val ry = t.optDouble("ry", 0.5).toFloat().coerceIn(0.03f, 0.97f)
+            val rawRx = if (t.has("x1000")) {
+              (t.optDouble("x1000", 500.0) / 1000.0).toFloat()
+            } else {
+              t.optDouble("rx", 0.5).toFloat()
+            }.coerceIn(0.03f, 0.97f)
+            val rawRy = if (t.has("y1000")) {
+              (t.optDouble("y1000", 500.0) / 1000.0).toFloat()
+            } else {
+              t.optDouble("ry", 0.5).toFloat()
+            }.coerceIn(0.03f, 0.97f)
+            val (rx, ry) = refineTerminalCenterOnBitmap(bitmap, rawRx, rawRy)
             val tone = enumValues<TerminalTone>().firstOrNull { it.name == t.optString("tone") }
               ?: TerminalTone.LINE
             add(TerminalSpec(id = uniqueId, label = label, rx = rx, ry = ry, tone = tone))
@@ -310,5 +380,80 @@ class ComponentPhotoAnalyzer {
       Log.e(TAG, "Component photo analysis failed", e)
       Result.failure(e)
     }
+  }
+
+  private fun refineTerminalCenterOnBitmap(
+    bitmap: Bitmap,
+    rx: Float,
+    ry: Float,
+  ): Pair<Float, Float> {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 40 || h < 40) return rx to ry
+
+    val cx0 = (rx * w).toInt().coerceIn(0, w - 1)
+    val cy0 = (ry * h).toInt().coerceIn(0, h - 1)
+    val radius = (minOf(w, h) * 0.042f).toInt().coerceIn(5, 18)
+    val xStart = (cx0 - radius).coerceAtLeast(0)
+    val xEnd = (cx0 + radius).coerceAtMost(w - 1)
+    val yStart = (cy0 - radius).coerceAtLeast(0)
+    val yEnd = (cy0 + radius).coerceAtMost(h - 1)
+    val boxW = xEnd - xStart + 1
+    val boxH = yEnd - yStart + 1
+    if (boxW < 4 || boxH < 4) return rx to ry
+
+    val pixels = IntArray(boxW * boxH)
+    bitmap.getPixels(pixels, 0, boxW, xStart, yStart, boxW, boxH)
+
+    var totalLuma = 0f
+    var opaqueCount = 0
+    for (p in pixels) {
+      val a = (p ushr 24) and 0xFF
+      if (a < 64) continue
+      val r = (p ushr 16) and 0xFF
+      val g = (p ushr 8) and 0xFF
+      val b = p and 0xFF
+      totalLuma += (r * 0.30f + g * 0.59f + b * 0.11f)
+      opaqueCount++
+    }
+    if (opaqueCount < 9) return rx to ry
+    val meanLuma = totalLuma / opaqueCount
+
+    val radSq = (radius * radius).toFloat().coerceAtLeast(1f)
+    var sumW = 0f
+    var sumX = 0f
+    var sumY = 0f
+    for (ly in 0 until boxH) {
+      val py = yStart + ly
+      val dy = (py - cy0).toFloat()
+      for (lx in 0 until boxW) {
+        val px = xStart + lx
+        val c = pixels[ly * boxW + lx]
+        val a = (c ushr 24) and 0xFF
+        if (a < 64) continue
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        val luma = r * 0.30f + g * 0.59f + b * 0.11f
+        val darkness = (meanLuma - luma).coerceAtLeast(0f)
+        // Brass/copper metallic warmth boost for copper blades/screws
+        val copperWarmth = ((r - b).coerceAtLeast(0) * 0.35f)
+        val feature = darkness + copperWarmth
+        if (feature < 14f) continue
+        val dx = (px - cx0).toFloat()
+        val falloff = 1f / (1f + (dx * dx + dy * dy) / (radSq * 0.55f))
+        val weight = feature * falloff
+        sumW += weight
+        sumX += px * weight
+        sumY += py * weight
+      }
+    }
+
+    if (sumW <= 1f) return rx to ry
+    val targetX = (sumX / sumW).coerceIn((cx0 - radius * 0.7f), (cx0 + radius * 0.7f))
+    val targetY = (sumY / sumW).coerceIn((cy0 - radius * 0.7f), (cy0 + radius * 0.7f))
+    val outRx = (targetX / w).coerceIn(0.03f, 0.97f)
+    val outRy = (targetY / h).coerceIn(0.03f, 0.97f)
+    return outRx to outRy
   }
 }
