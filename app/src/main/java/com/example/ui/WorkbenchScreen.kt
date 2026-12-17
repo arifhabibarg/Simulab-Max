@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -151,6 +154,10 @@ private data class DraggingWireHandle(
   val wireId: String,
   val interiorIndex: Int,
   val interiorPoints: List<Offset>,
+  val startTerminal: Offset,
+  val endTerminal: Offset,
+  val isSegmentSlide: Boolean = false,
+  val slideHorizontal: Boolean = false,
 )
 
 @Composable
@@ -190,6 +197,7 @@ fun WorkbenchScreen(
   onUndo: () -> Unit,
   onRedo: () -> Unit,
   onClearCanvas: () -> Unit,
+  onToggleSound: () -> Unit,
   onDismissTutorial: () -> Unit,
   onConsumeStatusMessage: () -> Unit,
 ) {
@@ -872,6 +880,8 @@ fun WorkbenchScreen(
                           if (selWire != null) {
                             val pts = wirePaths[selWire.id]
                             if (pts != null && pts.size >= 2) {
+                              val startTermPos = pts.first()
+                              val endTermPos = pts.last()
                               val interior = pts.subList(1, pts.lastIndex).toMutableList()
                               val vertexHitR = 24f / zoomState.floatValue.coerceAtLeast(0.6f)
                               var bestVertexIdx = -1
@@ -885,7 +895,13 @@ fun WorkbenchScreen(
                               }
                               if (bestVertexIdx >= 0) {
                                 pendingTapTerminal = null
-                                draggingWireHandle = DraggingWireHandle(selWire.id, bestVertexIdx, interior)
+                                draggingWireHandle = DraggingWireHandle(
+                                  wireId = selWire.id,
+                                  interiorIndex = bestVertexIdx,
+                                  interiorPoints = interior,
+                                  startTerminal = startTermPos,
+                                  endTerminal = endTermPos,
+                                )
                                 grabbedHandle = true
                               } else {
                                 val midHitR = 22f / zoomState.floatValue.coerceAtLeast(0.6f)
@@ -901,13 +917,44 @@ fun WorkbenchScreen(
                                 }
                                 if (bestSegIdx >= 0) {
                                   pendingTapTerminal = null
-                                  val inserted = Offset(
-                                    (pts[bestSegIdx].x + pts[bestSegIdx + 1].x) / 2f,
-                                    (pts[bestSegIdx].y + pts[bestSegIdx + 1].y) / 2f,
-                                  )
-                                  val updatedInterior = interior.toMutableList().apply { add(bestSegIdx, inserted) }
-                                  draggingWireHandle = DraggingWireHandle(selWire.id, bestSegIdx, updatedInterior)
-                                  onUpdateWireWaypoints(selWire.id, updatedInterior.map { WirePoint(it.x, it.y) }, false)
+                                  val p1 = pts[bestSegIdx]
+                                  val p2 = pts[bestSegIdx + 1]
+                                  val isHorizSeg = abs(p1.y - p2.y) <= abs(p1.x - p2.x)
+                                  if (bestSegIdx > 0 && bestSegIdx < pts.lastIndex - 1) {
+                                    // Slide an existing interior horizontal/vertical segment orthogonally
+                                    draggingWireHandle = DraggingWireHandle(
+                                      wireId = selWire.id,
+                                      interiorIndex = bestSegIdx - 1,
+                                      interiorPoints = interior,
+                                      startTerminal = startTermPos,
+                                      endTerminal = endTermPos,
+                                      isSegmentSlide = true,
+                                      slideHorizontal = isHorizSeg,
+                                    )
+                                  } else {
+                                    // Outer or straight segment: split into two orthogonal corners that slide cleanly
+                                    val midX = snapToGrid5((p1.x + p2.x) / 2f)
+                                    val midY = snapToGrid5((p1.y + p2.y) / 2f)
+                                    val updatedInterior = interior.toMutableList()
+                                    val insertIdx = bestSegIdx
+                                    if (isHorizSeg) {
+                                      updatedInterior.add(insertIdx, Offset(midX, p1.y))
+                                      updatedInterior.add(insertIdx + 1, Offset(midX, p2.y))
+                                    } else {
+                                      updatedInterior.add(insertIdx, Offset(p1.x, midY))
+                                      updatedInterior.add(insertIdx + 1, Offset(p2.x, midY))
+                                    }
+                                    draggingWireHandle = DraggingWireHandle(
+                                      wireId = selWire.id,
+                                      interiorIndex = insertIdx,
+                                      interiorPoints = updatedInterior,
+                                      startTerminal = startTermPos,
+                                      endTerminal = endTermPos,
+                                      isSegmentSlide = true,
+                                      slideHorizontal = isHorizSeg,
+                                    )
+                                    onUpdateWireWaypoints(selWire.id, updatedInterior.map { WirePoint(it.x, it.y) }, false)
+                                  }
                                   grabbedHandle = true
                                 }
                               }
@@ -920,27 +967,6 @@ fun WorkbenchScreen(
                               pendingTapTerminal = null
                               draggingCompId = hitComp.id
                               onSelectComponent(hitComp.id)
-                            } else {
-                              val hitWireSeg = hitTestWireCached(startWorldDp, st, wirePaths)
-                              if (hitWireSeg != null) {
-                                val (w, segIdx) = hitWireSeg
-                                val pts = wirePaths[w.id]
-                                if (pts != null && pts.size >= 2) {
-                                  pendingTapTerminal = null
-                                  onSelectWire(w.id)
-                                  val interior = pts.subList(1, pts.lastIndex).toMutableList()
-                                  val nearVertex = (1 until pts.lastIndex).firstOrNull { idx ->
-                                    hypot(startWorldDp.x - pts[idx].x, startWorldDp.y - pts[idx].y) < 20f
-                                  }
-                                  if (nearVertex != null) {
-                                    draggingWireHandle = DraggingWireHandle(w.id, nearVertex - 1, interior)
-                                  } else {
-                                    val updatedInterior = interior.toMutableList().apply { add(segIdx, startWorldDp) }
-                                    draggingWireHandle = DraggingWireHandle(w.id, segIdx, updatedInterior)
-                                    onUpdateWireWaypoints(w.id, updatedInterior.map { WirePoint(it.x, it.y) }, false)
-                                  }
-                                }
-                              }
                             }
                           }
                         }
@@ -963,16 +989,51 @@ fun WorkbenchScreen(
                           draggingWireHandle != null -> {
                             val handle = draggingWireHandle!!
                             val worldPos = screenPxToWorldDp(pos)
-                            val updated = handle.interiorPoints.toMutableList().apply {
-                              if (handle.interiorIndex in indices) {
-                                this[handle.interiorIndex] = Offset(
-                                  worldPos.x.coerceIn(-1000f, 2400f),
-                                  worldPos.y.coerceIn(10f, 2450f),
-                                )
+                            val sx = snapToGrid5(worldPos.x.coerceIn(-1000f, 2400f))
+                            val sy = snapToGrid5(worldPos.y.coerceIn(15f, 2450f))
+                            val updated = handle.interiorPoints.toMutableList()
+                            if (handle.isSegmentSlide) {
+                              val i1 = handle.interiorIndex
+                              val i2 = handle.interiorIndex + 1
+                              if (i1 in updated.indices && i2 in updated.indices) {
+                                if (handle.slideHorizontal) {
+                                  updated[i1] = updated[i1].copy(y = sy)
+                                  updated[i2] = updated[i2].copy(y = sy)
+                                } else {
+                                  updated[i1] = updated[i1].copy(x = sx)
+                                  updated[i2] = updated[i2].copy(x = sx)
+                                }
+                              }
+                            } else if (handle.interiorIndex in updated.indices) {
+                              val idx = handle.interiorIndex
+                              val prevPt = if (idx == 0) handle.startTerminal else updated[idx - 1]
+                              val nextPt = if (idx == updated.lastIndex) handle.endTerminal else updated[idx + 1]
+                              val oldPt = updated[idx]
+                              val prevWasHoriz = abs(prevPt.y - oldPt.y) <= abs(prevPt.x - oldPt.x)
+                              val nextWasHoriz = abs(oldPt.y - nextPt.y) <= abs(oldPt.x - nextPt.x)
+                              updated[idx] = Offset(sx, sy)
+                              if (idx > 0) {
+                                updated[idx - 1] = if (prevWasHoriz) {
+                                  updated[idx - 1].copy(y = sy)
+                                } else {
+                                  updated[idx - 1].copy(x = sx)
+                                }
+                              }
+                              if (idx < updated.lastIndex) {
+                                updated[idx + 1] = if (nextWasHoriz) {
+                                  updated[idx + 1].copy(y = sy)
+                                } else {
+                                  updated[idx + 1].copy(x = sx)
+                                }
                               }
                             }
+                            val orthogonal = orthogonalizeWaypoints(
+                              start = handle.startTerminal,
+                              end = handle.endTerminal,
+                              rawInterior = updated,
+                            )
                             draggingWireHandle = handle.copy(interiorPoints = updated)
-                            onUpdateWireWaypoints(handle.wireId, updated.map { WirePoint(it.x, it.y) }, false)
+                            onUpdateWireWaypoints(handle.wireId, orthogonal.map { WirePoint(it.x, it.y) }, false)
                           }
                           draggingCompId != null -> {
                             onMoveComponent(draggingCompId!!, dxDp, dyDp)
@@ -1436,6 +1497,7 @@ fun WorkbenchScreen(
               Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                  .minimumInteractiveComponentSize()
                   .size(36.dp)
                   .clip(CircleShape)
                   .clickable { showGridLines = !showGridLines }
@@ -1448,6 +1510,55 @@ fun WorkbenchScreen(
                   modifier = Modifier.size(18.dp),
                 )
               }
+              Box(
+                modifier = Modifier
+                  .width(1.dp)
+                  .height(16.dp)
+                  .background(Color(0xFFE5E7EB)),
+              )
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .clickable { onToggleSound() }
+                  .testTag("toggle_sound_button"),
+              ) {
+                Icon(
+                  imageVector = if (state.soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                  contentDescription = if (state.soundEnabled) "Mute simulation sound" else "Unmute simulation sound",
+                  tint = if (state.soundEnabled) SimulubEmeraldDark else Color(0xFF6B7280),
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+        } else {
+          // Run mode quick Sound mute/unmute pill at top-right
+          Surface(
+            color = Color.White.copy(alpha = 0.94f),
+            shadowElevation = 2.dp,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(top = 56.dp, end = 10.dp),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable { onToggleSound() }
+                .testTag("toggle_sound_button"),
+            ) {
+              Icon(
+                imageVector = if (state.soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                contentDescription = if (state.soundEnabled) "Mute simulation sound" else "Unmute simulation sound",
+                tint = if (state.soundEnabled) SimulubEmeraldDark else Color(0xFF6B7280),
+                modifier = Modifier.size(18.dp),
+              )
             }
           }
         }
@@ -2033,12 +2144,31 @@ private fun buildWirePathsMap(
   val result = LinkedHashMap<String, List<Offset>>(wires.size)
   val occupiedSegments = mutableListOf<Pair<Offset, Offset>>()
 
-  // Pass 1: register manually routed wires first so auto-routed wires stay clear of them
+  // Pass 1: register manually routed wires first (ensuring 90-degree orthogonality)
   for (wire in wires) {
     if (wire.waypoints.isEmpty()) continue
     val a = termMap[CircuitSimulator.nodeKey(wire.fromComponentId, wire.fromTerminalId)]?.worldCenterDp ?: continue
     val b = termMap[CircuitSimulator.nodeKey(wire.toComponentId, wire.toTerminalId)]?.worldCenterDp ?: continue
-    val full = listOf(a) + wire.waypoints.map { Offset(it.x, it.y) } + listOf(b)
+    val rawPts = wire.waypoints.map { Offset(it.x, it.y) }
+    val rawFull = listOf(a) + rawPts + listOf(b)
+    val diagonalCount = (0 until rawFull.lastIndex).count { i ->
+      abs(rawFull[i].x - rawFull[i + 1].x) > 4f && abs(rawFull[i].y - rawFull[i + 1].y) > 4f
+    }
+    val cleanInterior = if (diagonalCount >= 2 && rawPts.size >= 3) {
+      // Straighten legacy crooked freehand zig-zag wires into clean auto-routed orthogonal paths
+      computeAutoRouteInterior(
+        start = a,
+        end = b,
+        components = components,
+        fromCompId = wire.fromComponentId,
+        toCompId = wire.toComponentId,
+        occupiedSegments = occupiedSegments,
+        customDefs = customDefs,
+      )
+    } else {
+      orthogonalizeWaypoints(a, b, rawPts)
+    }
+    val full = listOf(a) + cleanInterior + listOf(b)
     result[wire.id] = full
     for (i in 0 until full.lastIndex) {
       occupiedSegments += full[i] to full[i + 1]
@@ -2121,7 +2251,7 @@ private fun computeAutoRouteInterior(
   candidates += listOf(Offset(start.x, end.y))
   candidates += listOf(Offset(end.x, start.y))
 
-  // Staggered obstacle detours
+  // Staggered obstacle detours (including clean vertical-exit side detours from top power bus)
   for (box in obstacles) {
     for (shift in listOf(0f, -12f, -24f)) {
       val topY = snapToGrid5(box[1] - 16f + shift).coerceAtLeast(18f)
@@ -2132,6 +2262,16 @@ private fun computeAutoRouteInterior(
       candidates += listOf(Offset(start.x, botY), Offset(end.x, botY))
       candidates += listOf(Offset(leftX, start.y), Offset(leftX, end.y))
       candidates += listOf(Offset(rightX, start.y), Offset(rightX, end.y))
+      if (start.y < 70f) {
+        val busLeadY = snapToGrid5(start.y + 20f - shift * 0.5f)
+        candidates += listOf(Offset(start.x, busLeadY), Offset(leftX, busLeadY), Offset(leftX, end.y))
+        candidates += listOf(Offset(start.x, busLeadY), Offset(rightX, busLeadY), Offset(rightX, end.y))
+      }
+      if (end.y < 70f) {
+        val busLeadY = snapToGrid5(end.y + 20f - shift * 0.5f)
+        candidates += listOf(Offset(leftX, start.y), Offset(leftX, busLeadY), Offset(end.x, busLeadY))
+        candidates += listOf(Offset(rightX, start.y), Offset(rightX, busLeadY), Offset(end.x, busLeadY))
+      }
     }
   }
 
@@ -2216,6 +2356,72 @@ private fun segmentIntersectsRect(
   return false
 }
 
+private fun orthogonalizeWaypoints(
+  start: Offset,
+  end: Offset,
+  rawInterior: List<Offset>,
+): List<Offset> {
+  if (rawInterior.isEmpty()) return emptyList()
+  val full = listOf(start) + rawInterior + listOf(end)
+  val expanded = mutableListOf(start)
+  for (i in 0 until full.lastIndex) {
+    val p1 = expanded.last()
+    val p2 = full[i + 1]
+    val dx = abs(p2.x - p1.x)
+    val dy = abs(p2.y - p1.y)
+    if (dx > 4f && dy > 4f) {
+      // Insert an orthogonal corner (prefer vertical exit from top/bottom terminals)
+      val prev = if (expanded.size >= 2) expanded[expanded.size - 2] else null
+      val incomingHoriz = prev != null && abs(prev.y - p1.y) <= 4f && abs(prev.x - p1.x) > 4f
+      val corner = if (incomingHoriz) Offset(p1.x, p2.y) else Offset(p2.x, p1.y)
+      if (hypot(corner.x - p1.x, corner.y - p1.y) > 3f && hypot(p2.x - corner.x, p2.y - corner.y) > 3f) {
+        expanded += corner
+      }
+    }
+    if (hypot(p2.x - expanded.last().x, p2.y - expanded.last().y) > 2f || i == full.lastIndex - 1) {
+      expanded += p2
+    }
+  }
+  return collapseCollinearAndTiny(start, end, expanded.drop(1).dropLast(1))
+}
+
+private fun collapseCollinearAndTiny(
+  start: Offset,
+  end: Offset,
+  interior: List<Offset>,
+): List<Offset> {
+  val full = mutableListOf(start)
+  for (pt in interior) {
+    if (hypot(pt.x - full.last().x, pt.y - full.last().y) >= 4f) {
+      full += pt
+    }
+  }
+  if (hypot(end.x - full.last().x, end.y - full.last().y) < 4f && full.size > 1) {
+    full.removeAt(full.lastIndex)
+  }
+  full += end
+
+  var changed = true
+  while (changed && full.size > 2) {
+    changed = false
+    var i = 1
+    while (i < full.lastIndex) {
+      val a = full[i - 1]
+      val b = full[i]
+      val c = full[i + 1]
+      val collinearH = abs(a.y - b.y) <= 2.5f && abs(b.y - c.y) <= 2.5f
+      val collinearV = abs(a.x - b.x) <= 2.5f && abs(b.x - c.x) <= 2.5f
+      if (collinearH || collinearV) {
+        full.removeAt(i)
+        changed = true
+      } else {
+        i++
+      }
+    }
+  }
+  return if (full.size <= 2) emptyList() else full.subList(1, full.lastIndex).toList()
+}
+
 private fun simplifyDragTraceToWaypoints(
   start: Offset,
   end: Offset,
@@ -2223,50 +2429,52 @@ private fun simplifyDragTraceToWaypoints(
 ): List<WirePoint> {
   if (trace.size < 2) return emptyList()
   var maxDeviation = 0f
+  var peak = trace.first()
   for (pt in trace) {
     val d = distPointToSegment(pt, start, end)
-    if (d > maxDeviation) maxDeviation = d
-  }
-  // If user dragged nearly straight between terminals, let smart non-overlapping auto-arrange handle it
-  if (maxDeviation < 22f) return emptyList()
-
-  val raw = listOf(start) + trace + listOf(end)
-  val simplified = douglasPeucker(raw, epsilon = 14f)
-  if (simplified.size <= 2) return emptyList()
-
-  val interior = mutableListOf<Offset>()
-  for (i in 1 until simplified.lastIndex) {
-    val snapped = Offset(snapToGrid5(simplified[i].x), snapToGrid5(simplified[i].y))
-    val prev = interior.lastOrNull() ?: start
-    if (hypot(snapped.x - prev.x, snapped.y - prev.y) >= 12f &&
-      hypot(snapped.x - end.x, snapped.y - end.y) >= 12f
-    ) {
-      interior += snapped
+    if (d > maxDeviation) {
+      maxDeviation = d
+      peak = pt
     }
   }
-  return interior.take(12).map { WirePoint(it.x, it.y) }
-}
+  // Normal finger drags (< 48dp wobble) use clean 90-degree auto-routing instead of jagged finger points
+  if (maxDeviation < 48f) return emptyList()
 
-private fun douglasPeucker(points: List<Offset>, epsilon: Float): List<Offset> {
-  if (points.size <= 2) return points
-  val first = points.first()
-  val last = points.last()
-  var maxDist = 0f
-  var index = 0
-  for (i in 1 until points.lastIndex) {
-    val d = distPointToSegment(points[i], first, last)
-    if (d > maxDist) {
-      maxDist = d
-      index = i
+  val px = snapToGrid5(peak.x)
+  val py = snapToGrid5(peak.y).coerceAtLeast(18f)
+  val minX = minOf(start.x, end.x)
+  val maxX = maxOf(start.x, end.x)
+  val minY = minOf(start.y, end.y)
+  val maxY = maxOf(start.y, end.y)
+  val horizExcursion = maxOf(0f, minX - px, px - maxX)
+  val vertExcursion = maxOf(0f, minY - py, py - maxY)
+
+  val rawOrthogonal = if (vertExcursion > horizExcursion && vertExcursion >= 24f) {
+    listOf(Offset(start.x, py), Offset(end.x, py))
+  } else if (horizExcursion >= 24f) {
+    when {
+      start.y < 70f -> {
+        val leadY = snapToGrid5(start.y + 20f)
+        listOf(Offset(start.x, leadY), Offset(px, leadY), Offset(px, end.y))
+      }
+      end.y < 70f -> {
+        val leadY = snapToGrid5(end.y + 20f)
+        listOf(Offset(px, start.y), Offset(px, leadY), Offset(end.x, leadY))
+      }
+      else -> listOf(Offset(px, start.y), Offset(px, end.y))
     }
-  }
-  return if (maxDist > epsilon) {
-    val left = douglasPeucker(points.subList(0, index + 1), epsilon)
-    val right = douglasPeucker(points.subList(index, points.size), epsilon)
-    left.dropLast(1) + right
   } else {
-    listOf(first, last)
+    val midX = (start.x + end.x) / 2f
+    val midY = (start.y + end.y) / 2f
+    if (abs(px - midX) >= abs(py - midY)) {
+      listOf(Offset(px, start.y), Offset(px, end.y))
+    } else {
+      listOf(Offset(start.x, py), Offset(end.x, py))
+    }
   }
+
+  val clean = collapseCollinearAndTiny(start, end, rawOrthogonal)
+  return clean.take(8).map { WirePoint(it.x, it.y) }
 }
 
 private fun isControlWire(

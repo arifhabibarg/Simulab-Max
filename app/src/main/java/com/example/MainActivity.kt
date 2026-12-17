@@ -174,6 +174,7 @@ private fun SimulubSessionContent(
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
         onClearCanvas = viewModel::clearCanvas,
+        onToggleSound = viewModel::toggleSound,
         onDismissTutorial = viewModel::dismissTutorialBanner,
         onConsumeStatusMessage = viewModel::consumeStatusMessage,
       )

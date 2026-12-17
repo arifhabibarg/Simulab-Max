@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AnalyzedComponentDraft
 import com.example.ai.ComponentPhotoAnalyzer
+import com.example.audio.SimulationAudioEngine
 import com.example.data.CircuitDocument
 import com.example.data.CircuitRepository
 import com.example.data.LocalCircuitEntity
@@ -22,6 +23,7 @@ import com.example.model.SimulationSnapshot
 import com.example.model.Wire
 import com.example.model.WireColorOption
 import com.example.model.WirePoint
+import com.example.model.resolvedDef
 import com.example.model.resolvedHeightDp
 import com.example.model.resolvedIsInteractive
 import com.example.model.resolvedIsMomentary
@@ -96,6 +98,7 @@ data class WorkbenchUiState(
   val autoSyncEnabled: Boolean = true,
   val syncStatus: SyncStatus = SyncStatus.LOCAL_ONLY,
   val statusMessage: String? = null,
+  val soundEnabled: Boolean = true,
 )
 
 class WorkbenchViewModel(
@@ -104,6 +107,7 @@ class WorkbenchViewModel(
   private val currentUserId: String?, // null when user chooses to use app without email sync
   val userEmail: String?,
   val displayName: String?,
+  private val soundEngine: SimulationAudioEngine = SimulationAudioEngine(),
 ) : ViewModel() {
 
   private data class CircuitSnapshot(
@@ -254,6 +258,13 @@ class WorkbenchViewModel(
     _uiState.update { it.copy(showTutorialBanner = false) }
   }
 
+  fun toggleSound() {
+    val next = !_uiState.value.soundEnabled
+    soundEngine.setSoundEnabled(next)
+    _uiState.update { it.copy(soundEnabled = next) }
+    if (next) soundEngine.playSwitchClick(true)
+  }
+
   fun togglePhaseSystem() {
     _uiState.update { state ->
       pushUndoSnapshot(state.toSnapshot())
@@ -323,6 +334,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -356,6 +368,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -363,12 +376,14 @@ class WorkbenchViewModel(
     val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
     _aiState.value = AiAnalyzerUiState.Analyzing(scaled)
     viewModelScope.launch {
-      val result = photoAnalyzer.analyzePhoto(scaled, hint)
+      val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(scaled)
+      _aiState.value = AiAnalyzerUiState.Analyzing(prepared)
+      val result = photoAnalyzer.analyzePhoto(prepared, hint)
       result.onSuccess { draft ->
-        _aiState.value = AiAnalyzerUiState.Preview(scaled, draft)
+        _aiState.value = AiAnalyzerUiState.Preview(prepared, draft)
       }.onFailure { err ->
         _aiState.value = AiAnalyzerUiState.Error(
-          bitmap = scaled,
+          bitmap = prepared,
           message = err.localizedMessage ?: "Failed to analyze component photo.",
         )
       }
@@ -377,37 +392,40 @@ class WorkbenchViewModel(
 
   fun startManualCustomComponent(bitmap: Bitmap, hint: String) {
     val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
-    val cleanTitle = hint.trim().ifBlank { "Custom Component" }.take(40)
-    val prefix = cleanTitle
-      .split(' ')
-      .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-      .filter { it.isLetterOrDigit() }
-      .joinToString("")
-      .ifBlank { "K" }
-      .take(3)
-    val starterTerminals = listOf(
-      com.example.model.TerminalSpec("1L1", "1/L1", 0.28f, 0.14f, com.example.model.TerminalTone.LINE),
-      com.example.model.TerminalSpec("3L2", "3/L2", 0.72f, 0.14f, com.example.model.TerminalTone.LINE),
-      com.example.model.TerminalSpec("2T1", "2/T1", 0.28f, 0.86f, com.example.model.TerminalTone.LINE),
-      com.example.model.TerminalSpec("4T2", "4/T2", 0.72f, 0.86f, com.example.model.TerminalTone.LINE),
-    )
-    val draft = AnalyzedComponentDraft(
-      displayName = cleanTitle,
-      modelLabel = "Manual Custom Part",
-      shortPrefix = prefix,
-      role = CustomComponentRole.SWITCH_TOGGLE,
-      description = "Custom component configured manually. Drag or add pins to match terminals.",
-      terminals = starterTerminals,
-      coilPinA = null,
-      coilPinB = null,
-      idleLinks = emptyList(),
-      activeLinks = listOf(
-        com.example.model.CustomLinkPair("1L1", "2T1"),
-        com.example.model.CustomLinkPair("3L2", "4T2"),
-      ),
-      timerSecondsDefault = 3.0f,
-    )
-    _aiState.value = AiAnalyzerUiState.Preview(scaled, draft)
+    viewModelScope.launch {
+      val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(scaled)
+      val cleanTitle = hint.trim().ifBlank { "Custom Component" }.take(40)
+      val prefix = cleanTitle
+        .split(' ')
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+        .filter { it.isLetterOrDigit() }
+        .joinToString("")
+        .ifBlank { "K" }
+        .take(3)
+      val starterTerminals = listOf(
+        com.example.model.TerminalSpec("1L1", "1/L1", 0.28f, 0.14f, com.example.model.TerminalTone.LINE),
+        com.example.model.TerminalSpec("3L2", "3/L2", 0.72f, 0.14f, com.example.model.TerminalTone.LINE),
+        com.example.model.TerminalSpec("2T1", "2/T1", 0.28f, 0.86f, com.example.model.TerminalTone.LINE),
+        com.example.model.TerminalSpec("4T2", "4/T2", 0.72f, 0.86f, com.example.model.TerminalTone.LINE),
+      )
+      val draft = AnalyzedComponentDraft(
+        displayName = cleanTitle,
+        modelLabel = "Manual Custom Part",
+        shortPrefix = prefix,
+        role = CustomComponentRole.SWITCH_TOGGLE,
+        description = "Custom component configured manually. Drag or add pins to match terminals.",
+        terminals = starterTerminals,
+        coilPinA = null,
+        coilPinB = null,
+        idleLinks = emptyList(),
+        activeLinks = listOf(
+          com.example.model.CustomLinkPair("1L1", "2T1"),
+          com.example.model.CustomLinkPair("3L2", "4T2"),
+        ),
+        timerSecondsDefault = 3.0f,
+      )
+      _aiState.value = AiAnalyzerUiState.Preview(prepared, draft)
+    }
   }
 
   fun saveAndPlaceCustomComponent(
@@ -417,16 +435,18 @@ class WorkbenchViewModel(
   ) {
     viewModelScope.launch {
       val defId = "custom_${UUID.randomUUID().toString().take(8)}"
-      val imagePath = CustomComponentImageStore.saveComponentBitmap(context, defId, bitmap)
-      val ratio = (bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)).coerceIn(0.55f, 1.85f)
+      val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(bitmap)
+      val imagePath = CustomComponentImageStore.saveComponentBitmap(context, defId, prepared)
+      val aspectRatio = (prepared.height.toFloat() / prepared.width.coerceAtLeast(1)).coerceIn(0.45f, 2.3f)
       val baseWidthDp = when {
-        draft.terminals.size >= 10 -> 150f
-        draft.terminals.size >= 6 -> 125f
-        else -> 100f
+        draft.terminals.size >= 10 -> 140f
+        draft.terminals.size >= 6 -> 115f
+        aspectRatio > 1.35f -> 75f
+        aspectRatio < 0.72f -> 125f
+        else -> 95f
       }
-      val rawHeightDp = (baseWidthDp * ratio).coerceIn(85f, 200f)
-      val snapW = snapToWorkbenchGrid(baseWidthDp).coerceAtLeast(100f)
-      val snapH = snapToWorkbenchGrid(rawHeightDp).coerceAtLeast(75f)
+      val targetHeightDp = (baseWidthDp * aspectRatio).coerceIn(55f, 210f)
+      val finalWidthDp = (targetHeightDp / aspectRatio).coerceIn(50f, 175f)
       val def = CustomComponentDef(
         id = defId,
         displayName = draft.displayName,
@@ -434,8 +454,8 @@ class WorkbenchViewModel(
         shortPrefix = draft.shortPrefix,
         role = draft.role,
         description = draft.description,
-        widthDp = snapW,
-        heightDp = snapH,
+        widthDp = finalWidthDp,
+        heightDp = targetHeightDp,
         imagePath = imagePath,
         terminals = draft.terminals,
         coilPinA = draft.coilPinA,
@@ -563,6 +583,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -597,6 +618,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -607,7 +629,12 @@ class WorkbenchViewModel(
     toTermId: String,
     waypoints: List<WirePoint> = emptyList(),
   ) {
-    if (fromCompId == toCompId && fromTermId == toTermId) return
+    if (fromCompId == toCompId && fromTermId == toTermId) {
+      soundEngine.playInvalidAction()
+      return
+    }
+    var added = false
+    var wasDuplicate = false
     _uiState.update { state ->
       val duplicate = state.wires.any {
         (it.fromComponentId == fromCompId && it.fromTerminalId == fromTermId &&
@@ -615,7 +642,10 @@ class WorkbenchViewModel(
           (it.fromComponentId == toCompId && it.fromTerminalId == toTermId &&
             it.toComponentId == fromCompId && it.toTerminalId == fromTermId)
       }
-      if (duplicate) return@update state
+      if (duplicate) {
+        wasDuplicate = true
+        return@update state
+      }
       pushUndoSnapshot(state.toSnapshot())
       val wire = Wire(
         id = "w_${UUID.randomUUID().toString().take(8)}",
@@ -627,6 +657,7 @@ class WorkbenchViewModel(
         isPeStripe = state.selectedWireColor.isPeStripe,
         waypoints = waypoints,
       )
+      added = true
       state.copy(
         wires = state.wires + wire,
         selectedWireId = null,
@@ -635,7 +666,12 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
-    scheduleAutoSave()
+    if (added) {
+      soundEngine.playWireSnap()
+      scheduleAutoSave()
+    } else if (wasDuplicate) {
+      soundEngine.playInvalidAction()
+    }
   }
 
   fun updateWireWaypoints(
@@ -719,6 +755,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -756,6 +793,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -777,6 +815,7 @@ class WorkbenchViewModel(
         canRedo = redoStack.isNotEmpty(),
       )
     }
+    soundEngine.playUiTap()
     scheduleAutoSave()
   }
 
@@ -788,16 +827,92 @@ class WorkbenchViewModel(
     }
   }
 
+  private fun isMagneticCoilComponent(
+    comp: PlacedComponent,
+    customDefs: Map<String, CustomComponentDef>,
+  ): Boolean {
+    if (comp.type == ComponentType.CUSTOM_PHOTO) {
+      val role = comp.resolvedDef(customDefs)?.role
+      return role == CustomComponentRole.CONTACTOR ||
+        role == CustomComponentRole.RELAY ||
+        role == CustomComponentRole.TIMER
+    }
+    return when (comp.type) {
+      ComponentType.AC_CONTACTOR,
+      ComponentType.AC_CONTACTOR_AUX,
+      ComponentType.CHINT_NXC_65,
+      ComponentType.CHINT_NXC_100,
+      ComponentType.CHINT_NC2_150,
+      ComponentType.MODULAR_AC_CONTACTOR,
+      ComponentType.AUXILIARY_RELAY_AC,
+      ComponentType.AUXILIARY_RELAY_DC,
+      ComponentType.RELAY_8PIN,
+      ComponentType.ON_DELAY_TIMER,
+      ComponentType.OFF_DELAY_TIMER,
+      ComponentType.TWIN_TIMER_RELAY,
+      ComponentType.TIMER_AH3_3,
+      ComponentType.CHINT_STAR_DELTA_TIMER,
+      ComponentType.CHINT_PHASE_RELAY,
+      ComponentType.LEVEL_CTRL_RELAY -> true
+      else -> false
+    }
+  }
+
   private fun startSimulation() {
     simulator.reset()
     _uiState.update { it.copy(isRunning = true, selectedComponentId = null, selectedWireId = null) }
+    soundEngine.playRunToggle(started = true)
     simJob?.cancel()
     simJob = viewModelScope.launch {
       val dt = 0.06f
+      var prevEnergizedCoils = emptySet<String>()
+      var prevTripped = emptySet<String>()
+      var firstTick = true
       while (isActive) {
         val st = _uiState.value
         val snap = simulator.step(st.components, st.wires, st.phaseSystem, dt, st.customComponents)
+
+        // 1. Motor continuous running sound
         val hasSpinning = snap.motorStates.values.any { it != 0 }
+        val highSpeed = snap.motorStates.values.any { kotlin.math.abs(it) >= 2 }
+        soundEngine.setMotorRunning(running = hasSpinning, highSpeed = highSpeed)
+
+        // 2. Contactor / Relay magnetic pull-in & drop-out clack
+        val nowCoils = st.components
+          .filter { isMagneticCoilComponent(it, st.customComponents) && it.id in snap.energizedComponents }
+          .map { it.id }
+          .toSet()
+        if (!firstTick) {
+          val pulledIn = (nowCoils - prevEnergizedCoils).isNotEmpty()
+          val droppedOut = (prevEnergizedCoils - nowCoils).isNotEmpty()
+          if (pulledIn) soundEngine.playContactorClack(true)
+          else if (droppedOut) soundEngine.playContactorClack(false)
+        } else if (nowCoils.isNotEmpty()) {
+          soundEngine.playContactorClack(true)
+        }
+        prevEnergizedCoils = nowCoils
+
+        // 3. Buzzer component sound
+        val buzzerActive = st.components.any {
+          it.type == ComponentType.BUZZER && it.id in snap.energizedComponents
+        }
+        soundEngine.setBuzzerActive(buzzerActive)
+
+        // 4. Short-circuit / wrong-wiring warning alarm & auto-trip sound
+        val newlyTripped = (snap.trippedComponents - prevTripped).isNotEmpty()
+        if (newlyTripped) {
+          soundEngine.playContactorClack(false)
+          soundEngine.playFaultWarningBurst()
+        }
+        prevTripped = snap.trippedComponents
+        // Continuous warning alarm if fault persists un-cleared (e.g. unprotected short circuit)
+        val persistentFault = !firstTick && snap.faultMessage != null
+        soundEngine.setWarningAlarm(persistentFault)
+        if (firstTick && snap.faultMessage != null && !newlyTripped) {
+          soundEngine.playFaultWarningBurst()
+        }
+        firstTick = false
+
         val deltaAngle = if (hasSpinning) 18f else 0f
         _uiState.update { cur ->
           cur.copy(
@@ -811,9 +926,14 @@ class WorkbenchViewModel(
   }
 
   private fun stopSimulation() {
+    val wasRunning = _uiState.value.isRunning
     simJob?.cancel()
     simJob = null
     simulator.reset()
+    soundEngine.stopAllLoops()
+    if (wasRunning) {
+      soundEngine.playRunToggle(started = false)
+    }
     _uiState.update { state ->
       state.copy(
         isRunning = false,
@@ -825,34 +945,60 @@ class WorkbenchViewModel(
 
   fun interactWithComponent(componentId: String) {
     simulator.clearTrip(componentId)
+    var playedOnState: Boolean? = null
     _uiState.update { state ->
       state.copy(
         components = state.components.map { c ->
           if (c.id != componentId) c
           else when {
-            c.type == ComponentType.FWD_REV_SWITCH || c.type == ComponentType.PUSHBUTTON_STATION_3 ->
-              c.copy(selectorPosition = (c.selectorPosition + 1) % 3)
-            c.resolvedIsMomentary(state.customComponents) -> c.copy(isOn = !c.isOn)
-            c.resolvedIsInteractive(state.customComponents) -> c.copy(isOn = !c.isOn)
+            c.type == ComponentType.FWD_REV_SWITCH || c.type == ComponentType.PUSHBUTTON_STATION_3 -> {
+              val nextPos = (c.selectorPosition + 1) % 3
+              playedOnState = nextPos != 0
+              c.copy(selectorPosition = nextPos)
+            }
+            c.resolvedIsMomentary(state.customComponents) -> {
+              val next = !c.isOn
+              playedOnState = next
+              c.copy(isOn = next)
+            }
+            c.resolvedIsInteractive(state.customComponents) -> {
+              val next = !c.isOn
+              playedOnState = next
+              c.copy(isOn = next)
+            }
             else -> c
           }
         },
       )
     }
+    playedOnState?.let { soundEngine.playSwitchClick(it) }
   }
 
   fun setMomentaryPressed(componentId: String, pressed: Boolean) {
+    var changed = false
     _uiState.update { state ->
       state.copy(
         components = state.components.map {
-          if (it.id == componentId && it.resolvedIsMomentary(state.customComponents)) it.copy(isPressed = pressed) else it
+          if (it.id == componentId && it.resolvedIsMomentary(state.customComponents) && it.isPressed != pressed) {
+            changed = true
+            it.copy(isPressed = pressed)
+          } else it
         },
       )
+    }
+    if (changed) {
+      soundEngine.playSwitchClick(pressed)
     }
   }
 
   fun resetAllTrips() {
+    val hadTrips = _uiState.value.simulation.trippedComponents.isNotEmpty() ||
+      _uiState.value.simulation.faultMessage != null
     _uiState.value.simulation.trippedComponents.forEach { simulator.clearTrip(it) }
+    soundEngine.setWarningAlarm(false)
+    if (hadTrips) {
+      soundEngine.playSwitchClick(true)
+    }
   }
 
   fun loadTemplate(template: SampleCircuitTemplate) {
@@ -1048,6 +1194,7 @@ class WorkbenchViewModel(
     super.onCleared()
     simJob?.cancel()
     autoSaveJob?.cancel()
+    soundEngine.release()
   }
 
   private companion object {

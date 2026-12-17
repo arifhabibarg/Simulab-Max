@@ -240,7 +240,8 @@ fun AddCustomComponentSheet(
                     .fillMaxWidth()
                     .height(160.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFFF3F4F6)),
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)),
                   contentAlignment = Alignment.Center,
                 ) {
                   Image(
@@ -607,7 +608,7 @@ private fun PreviewAndEditDraftContent(
           .fillMaxWidth()
           .height(250.dp)
           .clip(RoundedCornerShape(14.dp))
-          .background(Color(0xFFF3F6F8))
+          .background(Color.White)
           .border(1.dp, Color(0xFFD0D8E0), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
       ) {

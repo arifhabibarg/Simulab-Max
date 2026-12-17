@@ -370,38 +370,29 @@ fun DrawScope.drawCustomPhotoGraphic(
 ) {
   val w = size.width
   val h = size.height
-  val pad = 3f
-  drawRoundRect(
-    color = Color(0xFFFFFFFF),
-    topLeft = Offset(0f, 0f),
-    size = Size(w, h),
-    cornerRadius = CornerRadius(8f, 8f),
-  )
-  val borderColor = when {
-    isTripped -> Color(0xFFD92424)
-    isEnergized -> Color(0xFF138457)
-    else -> Color(0xFFBFC8D0)
-  }
-  drawRoundRect(
-    color = borderColor,
-    topLeft = Offset(0f, 0f),
-    size = Size(w, h),
-    cornerRadius = CornerRadius(8f, 8f),
-    style = Stroke(width = if (isEnergized || isTripped) 3.2f else 1.5f),
-  )
 
   val img = CustomComponentImageStore.getCachedBitmap(def.imagePath)
   if (img != null) {
     drawImage(
       image = img,
-      dstOffset = IntOffset(pad.roundToInt(), pad.roundToInt()),
-      dstSize = IntSize((w - pad * 2f).roundToInt().coerceAtLeast(1), (h - pad * 2f).roundToInt().coerceAtLeast(1)),
+      dstOffset = IntOffset.Zero,
+      dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
     )
+    if (isEnergized || isTripped) {
+      val borderColor = if (isTripped) Color(0xFFD92424) else Color(0xFF138457)
+      drawRoundRect(
+        color = borderColor.copy(alpha = 0.72f),
+        topLeft = Offset(0f, 0f),
+        size = Size(w, h),
+        cornerRadius = CornerRadius(8f, 8f),
+        style = Stroke(width = 2.6f),
+      )
+    }
   } else {
     drawRoundRect(
       color = Color(0xFFE9EEF2),
-      topLeft = Offset(pad, pad),
-      size = Size(w - pad * 2f, h - pad * 2f),
+      topLeft = Offset(2f, 2f),
+      size = Size(w - 4f, h - 4f),
       cornerRadius = CornerRadius(6f, 6f),
     )
     drawCenteredLabel(measurer, def.shortPrefix, Offset(w / 2f, h / 2f), Color(0xFF334155), fontSizeSp = 12f)
