@@ -147,6 +147,7 @@ private fun SimulubSessionContent(
         onAddComponent = viewModel::addComponent,
         onAddCustomComponent = viewModel::addCustomComponent,
         onAnalyzeComponentPhoto = viewModel::analyzeComponentPhoto,
+        onManualSetupCustomComponent = viewModel::startManualCustomComponent,
         onSaveCustomComponent = { bitmap, draft ->
           viewModel.saveAndPlaceCustomComponent(context, bitmap, draft)
         },

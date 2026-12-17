@@ -38,9 +38,42 @@ jobs:
       - name: Prepare debug keystore, config, and gradlew
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            python3 - <<'PY'
+          import base64, json, os, re, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").lstrip("\ufeff").strip()
+          if raw.startswith("```"):
+              raw = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw)
+              raw = re.sub(r"\s*```$", "", raw).strip()
+
+          parsed = None
+          try:
+              parsed = json.loads(raw)
+          except Exception:
+              stripped_lines = "\n".join(re.sub(r"^\s*\d+:\s?", "", line) for line in raw.splitlines())
+              try:
+                  parsed = json.loads(stripped_lines)
+                  raw = stripped_lines
+              except Exception:
+                  try:
+                      decoded = base64.b64decode("".join(raw.split()), validate=True).decode("utf-8").lstrip("\ufeff").strip()
+                      parsed = json.loads(decoded)
+                      raw = decoded
+                  except Exception:
+                      pass
+
+          if not isinstance(parsed, dict) or "project_info" not in parsed or "client" not in parsed:
+              print("ERROR: GitHub Secret GOOGLE_SERVICES_JSON is not valid Firebase google-services.json content.", file=sys.stderr)
+              print(f"Length received: {len(raw)} chars, lines: {len(raw.splitlines())}.", file=sys.stderr)
+              print("Make sure you copied the entire JSON text from app/google-services.json (starting with '{' and ending with '}'), not the file path or line numbers.", file=sys.stderr)
+              sys.exit(1)
+
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              f.write(raw + "\n")
+          PY
           fi
           if [ ! -f app/google-services.json ]; then
             printf '%s\n' \
@@ -73,7 +106,10 @@ jobs:
               '  "configuration_version": "1"' \
               '}' > app/google-services.json
           fi
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            keytool -list -keystore debug.keystore -storepass android >/dev/null
+          elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
           if [ ! -f debug.keystore ]; then

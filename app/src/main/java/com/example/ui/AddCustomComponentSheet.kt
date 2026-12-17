@@ -98,6 +98,7 @@ import kotlin.math.hypot
 fun AddCustomComponentSheet(
   aiState: AiAnalyzerUiState,
   onAnalyzePhoto: (Bitmap, String) -> Unit,
+  onManualSetup: (Bitmap, String) -> Unit,
   onSaveAndPlace: (Bitmap, AnalyzedComponentDraft) -> Unit,
   onReset: () -> Unit,
   onDismiss: () -> Unit,
@@ -106,6 +107,7 @@ fun AddCustomComponentSheet(
   val scope = rememberCoroutineScope()
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var hintText by remember { mutableStateOf("") }
+  var manualModeOnly by remember { mutableStateOf(false) }
   var decodeError by remember { mutableStateOf<String?>(null) }
 
   val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -116,7 +118,11 @@ fun AddCustomComponentSheet(
       scope.launch {
         val bmp = CustomComponentImageStore.decodeAndScaleFromUri(context, uri)
         if (bmp != null) {
-          onAnalyzePhoto(bmp, hintText)
+          if (manualModeOnly) {
+            onManualSetup(bmp, hintText)
+          } else {
+            onAnalyzePhoto(bmp, hintText)
+          }
         } else {
           decodeError = "Could not read the selected photo. Please choose another image."
         }
@@ -129,7 +135,11 @@ fun AddCustomComponentSheet(
   ) { bitmap ->
     if (bitmap != null) {
       decodeError = null
-      onAnalyzePhoto(bitmap, hintText)
+      if (manualModeOnly) {
+        onManualSetup(bitmap, hintText)
+      } else {
+        onAnalyzePhoto(bitmap, hintText)
+      }
     }
   }
 
@@ -240,14 +250,30 @@ fun AddCustomComponentSheet(
                     modifier = Modifier.fillMaxSize().padding(8.dp),
                   )
                 }
-                Button(
-                  onClick = { onAnalyzePhoto(aiState.bitmap, hintText) },
-                  colors = ButtonDefaults.buttonColors(containerColor = SimulubEmerald),
-                  modifier = Modifier.fillMaxWidth().height(48.dp),
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White)
-                  Spacer(Modifier.width(6.dp))
-                  Text("Retry AI Analysis", color = Color.White, fontWeight = FontWeight.SemiBold)
+                  OutlinedButton(
+                    onClick = { onAnalyzePhoto(aiState.bitmap, hintText) },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                  ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Retry AI", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                  }
+                  Button(
+                    onClick = { onManualSetup(aiState.bitmap, hintText) },
+                    colors = ButtonDefaults.buttonColors(containerColor = SimulubEmerald),
+                    modifier = Modifier
+                      .weight(1f)
+                      .height(48.dp)
+                      .testTag("manual_pin_setup_fallback_button"),
+                  ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Set Pins Manually", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                  }
                 }
               }
             }
@@ -270,6 +296,38 @@ fun AddCustomComponentSheet(
                 .fillMaxWidth()
                 .testTag("ai_component_hint_input"),
             )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FilterChip(
+                selected = !manualModeOnly,
+                onClick = { manualModeOnly = false },
+                label = { Text("AI Auto-Pins", fontSize = 12.sp) },
+                leadingIcon = {
+                  Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                  selectedLabelColor = SimulubEmeraldDark,
+                ),
+                modifier = Modifier.weight(1f),
+              )
+              FilterChip(
+                selected = manualModeOnly,
+                onClick = { manualModeOnly = true },
+                label = { Text("Manual Pins (Offline)", fontSize = 12.sp) },
+                leadingIcon = {
+                  Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                  selectedLabelColor = SimulubEmeraldDark,
+                ),
+                modifier = Modifier.weight(1f).testTag("manual_mode_chip"),
+              )
+            }
 
             Row(
               modifier = Modifier.fillMaxWidth(),

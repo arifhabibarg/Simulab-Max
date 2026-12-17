@@ -165,6 +165,7 @@ fun WorkbenchScreen(
   onAddComponent: (com.example.model.ComponentType) -> Unit,
   onAddCustomComponent: (CustomComponentDef) -> Unit,
   onAnalyzeComponentPhoto: (Bitmap, String) -> Unit,
+  onManualSetupCustomComponent: (Bitmap, String) -> Unit,
   onSaveCustomComponent: (Bitmap, AnalyzedComponentDraft) -> Unit,
   onDeleteCustomComponentDef: (String) -> Unit,
   onResetAiAnalyzer: () -> Unit,
@@ -1740,6 +1741,7 @@ fun WorkbenchScreen(
     AddCustomComponentSheet(
       aiState = aiState,
       onAnalyzePhoto = onAnalyzeComponentPhoto,
+      onManualSetup = onManualSetupCustomComponent,
       onSaveAndPlace = onSaveCustomComponent,
       onReset = onResetAiAnalyzer,
       onDismiss = { showAddCustomSheet = false },

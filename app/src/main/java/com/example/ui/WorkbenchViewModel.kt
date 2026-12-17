@@ -375,6 +375,41 @@ class WorkbenchViewModel(
     }
   }
 
+  fun startManualCustomComponent(bitmap: Bitmap, hint: String) {
+    val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
+    val cleanTitle = hint.trim().ifBlank { "Custom Component" }.take(40)
+    val prefix = cleanTitle
+      .split(' ')
+      .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+      .filter { it.isLetterOrDigit() }
+      .joinToString("")
+      .ifBlank { "K" }
+      .take(3)
+    val starterTerminals = listOf(
+      com.example.model.TerminalSpec("1L1", "1/L1", 0.28f, 0.14f, com.example.model.TerminalTone.LINE),
+      com.example.model.TerminalSpec("3L2", "3/L2", 0.72f, 0.14f, com.example.model.TerminalTone.LINE),
+      com.example.model.TerminalSpec("2T1", "2/T1", 0.28f, 0.86f, com.example.model.TerminalTone.LINE),
+      com.example.model.TerminalSpec("4T2", "4/T2", 0.72f, 0.86f, com.example.model.TerminalTone.LINE),
+    )
+    val draft = AnalyzedComponentDraft(
+      displayName = cleanTitle,
+      modelLabel = "Manual Custom Part",
+      shortPrefix = prefix,
+      role = CustomComponentRole.SWITCH_TOGGLE,
+      description = "Custom component configured manually. Drag or add pins to match terminals.",
+      terminals = starterTerminals,
+      coilPinA = null,
+      coilPinB = null,
+      idleLinks = emptyList(),
+      activeLinks = listOf(
+        com.example.model.CustomLinkPair("1L1", "2T1"),
+        com.example.model.CustomLinkPair("3L2", "4T2"),
+      ),
+      timerSecondsDefault = 3.0f,
+    )
+    _aiState.value = AiAnalyzerUiState.Preview(scaled, draft)
+  }
+
   fun saveAndPlaceCustomComponent(
     context: Context,
     bitmap: Bitmap,
