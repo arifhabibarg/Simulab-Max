@@ -21,12 +21,18 @@ class CircuitSimulator {
   private val twinPhaseState = mutableMapOf<String, Boolean>()
   private val kwhTotals = mutableMapOf<String, Double>()
   private val trippedByShort = mutableSetOf<String>()
+  private val lastEnergizedCoils = mutableSetOf<String>()
+  private val lastSmpsActive = mutableSetOf<String>()
+  private val lastTransformerActive = mutableSetOf<String>()
 
   fun reset() {
     timerElapsed.clear()
     timerOffHoldRemaining.clear()
     twinPhaseState.clear()
     trippedByShort.clear()
+    lastEnergizedCoils.clear()
+    lastSmpsActive.clear()
+    lastTransformerActive.clear()
   }
 
   fun clearTrip(componentId: String) {
@@ -55,12 +61,12 @@ class CircuitSimulator {
       addEdge(wireAdj, a, b)
     }
 
-    // Track internal states iteratively for relays/contactors/timers/transformers/SMPS
-    val energizedCoils = mutableSetOf<String>()
+    // Seed iterative coil/source state from previous tick so self-holding (latching) NO contacts persist after momentary release
+    val energizedCoils = lastEnergizedCoils.toMutableSet()
     val timerTriggered = mutableSetOf<String>()
     val timerProgress = mutableMapOf<String, Float>()
-    val smpsActive = mutableSetOf<String>()
-    val transformerActive = mutableSetOf<String>()
+    val smpsActive = lastSmpsActive.toMutableSet()
+    val transformerActive = lastTransformerActive.toMutableSet()
 
     var nodePotentials = mapOf<String, NodePotential>()
     var faultMessage: String? = null
@@ -607,6 +613,13 @@ class CircuitSimulator {
         energizedWires.add(w.id)
       }
     }
+
+    lastEnergizedCoils.clear()
+    lastEnergizedCoils.addAll(energizedCoils)
+    lastSmpsActive.clear()
+    lastSmpsActive.addAll(smpsActive)
+    lastTransformerActive.clear()
+    lastTransformerActive.addAll(transformerActive)
 
     return SimulationSnapshot(
       isRunning = true,

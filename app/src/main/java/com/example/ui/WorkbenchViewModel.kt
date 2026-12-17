@@ -130,6 +130,8 @@ class WorkbenchViewModel(
   private val photoAnalyzer = ComponentPhotoAnalyzer()
   private var simJob: Job? = null
   private var autoSaveJob: Job? = null
+  private val momentaryPressUntilMs = mutableMapOf<String, Long>()
+  private val momentaryReleaseJobs = mutableMapOf<String, Job>()
   private val undoStack = ArrayDeque<CircuitSnapshot>()
   private val redoStack = ArrayDeque<CircuitSnapshot>()
   private var compDragStartSnapshot: CircuitSnapshot? = null
@@ -1108,6 +1110,9 @@ class WorkbenchViewModel(
     val wasRunning = _uiState.value.isRunning
     simJob?.cancel()
     simJob = null
+    momentaryReleaseJobs.values.forEach { it.cancel() }
+    momentaryReleaseJobs.clear()
+    momentaryPressUntilMs.clear()
     simulator.reset()
     soundEngine.stopAllLoops()
     if (wasRunning) {
@@ -1154,19 +1159,40 @@ class WorkbenchViewModel(
   }
 
   fun setMomentaryPressed(componentId: String, pressed: Boolean) {
-    var changed = false
-    _uiState.update { state ->
-      state.copy(
-        components = state.components.map {
-          if (it.id == componentId && it.resolvedIsMomentary(state.customComponents) && it.isPressed != pressed) {
-            changed = true
-            it.copy(isPressed = pressed)
-          } else it
-        },
-      )
+    fun applyPressed(value: Boolean) {
+      var changed = false
+      _uiState.update { state ->
+        state.copy(
+          components = state.components.map {
+            if (it.id == componentId && it.resolvedIsMomentary(state.customComponents) && it.isPressed != value) {
+              changed = true
+              it.copy(isPressed = value)
+            } else it
+          },
+        )
+      }
+      if (changed) {
+        soundEngine.playSwitchClick(value)
+      }
     }
-    if (changed) {
-      soundEngine.playSwitchClick(pressed)
+
+    if (pressed) {
+      momentaryReleaseJobs.remove(componentId)?.cancel()
+      momentaryPressUntilMs[componentId] = System.currentTimeMillis() + 140L
+      applyPressed(true)
+    } else {
+      val remainingMs = (momentaryPressUntilMs[componentId] ?: 0L) - System.currentTimeMillis()
+      if (remainingMs > 0L) {
+        momentaryReleaseJobs.remove(componentId)?.cancel()
+        momentaryReleaseJobs[componentId] = viewModelScope.launch {
+          delay(remainingMs)
+          momentaryReleaseJobs.remove(componentId)
+          applyPressed(false)
+        }
+      } else {
+        momentaryReleaseJobs.remove(componentId)?.cancel()
+        applyPressed(false)
+      }
     }
   }
 
