@@ -327,6 +327,8 @@ class WorkbenchViewModel(
         type.name.startsWith("RCD_") ||
         type.name.startsWith("FUSE_") ||
         type == ComponentType.CHINT_RCBO_1PN ||
+        type == ComponentType.GFCI_OUTLET ||
+        type == ComponentType.SWITCHED_SOCKET ||
         type == ComponentType.MCCB ||
         type == ComponentType.MPCB ||
         type.name.startsWith("DISCONNECTOR")
@@ -1135,15 +1137,14 @@ class WorkbenchViewModel(
         components = state.components.map { c ->
           if (c.id != componentId) c
           else when {
-            c.type == ComponentType.FWD_REV_SWITCH || c.type == ComponentType.PUSHBUTTON_STATION_3 -> {
+            c.type == ComponentType.FWD_REV_SWITCH -> {
               val nextPos = (c.selectorPosition + 1) % 3
               playedOnState = nextPos != 0
               c.copy(selectorPosition = nextPos)
             }
             c.resolvedIsMomentary(state.customComponents) -> {
-              val next = !c.isOn
-              playedOnState = next
-              c.copy(isOn = next)
+              // Momentary switches use press/release rather than latching toggle on release
+              c
             }
             c.resolvedIsInteractive(state.customComponents) -> {
               val next = !c.isOn
@@ -1158,15 +1159,18 @@ class WorkbenchViewModel(
     playedOnState?.let { soundEngine.playSwitchClick(it) }
   }
 
-  fun setMomentaryPressed(componentId: String, pressed: Boolean) {
-    fun applyPressed(value: Boolean) {
+  fun setMomentaryPressed(componentId: String, pressed: Boolean, selectorZone: Int = 0) {
+    fun applyPressed(value: Boolean, zone: Int) {
       var changed = false
       _uiState.update { state ->
         state.copy(
           components = state.components.map {
-            if (it.id == componentId && it.resolvedIsMomentary(state.customComponents) && it.isPressed != value) {
-              changed = true
-              it.copy(isPressed = value)
+            if (it.id == componentId && it.resolvedIsMomentary(state.customComponents)) {
+              val nextZone = if (value) zone else 0
+              if (it.isPressed != value || it.selectorPosition != nextZone) {
+                changed = true
+                it.copy(isPressed = value, selectorPosition = nextZone)
+              } else it
             } else it
           },
         )
@@ -1179,7 +1183,7 @@ class WorkbenchViewModel(
     if (pressed) {
       momentaryReleaseJobs.remove(componentId)?.cancel()
       momentaryPressUntilMs[componentId] = System.currentTimeMillis() + 140L
-      applyPressed(true)
+      applyPressed(true, selectorZone)
     } else {
       val remainingMs = (momentaryPressUntilMs[componentId] ?: 0L) - System.currentTimeMillis()
       if (remainingMs > 0L) {
@@ -1187,11 +1191,11 @@ class WorkbenchViewModel(
         momentaryReleaseJobs[componentId] = viewModelScope.launch {
           delay(remainingMs)
           momentaryReleaseJobs.remove(componentId)
-          applyPressed(false)
+          applyPressed(false, 0)
         }
       } else {
         momentaryReleaseJobs.remove(componentId)?.cancel()
-        applyPressed(false)
+        applyPressed(false, 0)
       }
     }
   }

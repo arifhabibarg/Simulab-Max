@@ -90,7 +90,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
@@ -198,7 +200,7 @@ fun WorkbenchScreen(
   onRecolorWire: (String) -> Unit,
   onToggleRun: () -> Unit,
   onInteractComponent: (String) -> Unit,
-  onSetMomentaryPressed: (String, Boolean) -> Unit,
+  onSetMomentaryPressed: (String, Boolean, Int) -> Unit,
   onResetTrips: () -> Unit,
   onSaveCircuit: (String) -> Unit,
   onUndo: () -> Unit,
@@ -406,8 +408,9 @@ fun WorkbenchScreen(
         }
       }
 
-      // ── SHORT CIRCUIT / FAULT BANNER ────────────────────────────────────────
+      // ── SHORT CIRCUIT / FAULT / HINT BANNER ─────────────────────────────────
       val faultMsg = state.simulation.faultMessage
+      val hintMsg = state.simulation.hintMessage
       if (state.isRunning && faultMsg != null) {
         Surface(
           color = Color(0xFFFEE2E2),
@@ -433,6 +436,30 @@ fun WorkbenchScreen(
             TextButton(onClick = onResetTrips) {
               Text("Reset", color = SimulubAlertRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
+          }
+        }
+      } else if (state.isRunning && hintMsg != null) {
+        Surface(
+          color = Color(0xFFFEF3C7),
+          modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(10f),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = hintMsg,
+              fontSize = 12.sp,
+              color = Color(0xFF78350F),
+              fontWeight = FontWeight.Medium,
+              modifier = Modifier.weight(1f),
+            )
           }
         }
       }
@@ -496,7 +523,7 @@ fun WorkbenchScreen(
             if (c.x < minX) minX = c.x
             if (c.y < minY) minY = c.y
             if (c.x + w > maxX) maxX = c.x + w
-            if (c.y + h + 22f > maxY) maxY = c.y + h + 22f
+            if (c.y + h + 34f > maxY) maxY = c.y + h + 34f
           }
           val contentW = (maxX - minX).coerceAtLeast(180f)
           val contentH = (maxY - minY).coerceAtLeast(180f)
@@ -709,7 +736,8 @@ fun WorkbenchScreen(
                     val comp = hitTestComponent(downWorldDp, stAtDown.components)
                     if (comp != null && comp.resolvedIsMomentary(stAtDown.customComponents)) {
                       pressedMomentaryId = comp.id
-                      onSetMomentaryPressed(comp.id, true)
+                      val zone = detectPushbuttonZone(downWorldDp, comp, stAtDown.customComponents)
+                      onSetMomentaryPressed(comp.id, true, zone)
                     }
                   }
 
@@ -779,7 +807,7 @@ fun WorkbenchScreen(
                       val st = currentState
                       if (st.isRunning) {
                         if (pressedMomentaryId != null) {
-                          onSetMomentaryPressed(pressedMomentaryId!!, false)
+                          onSetMomentaryPressed(pressedMomentaryId!!, false, 0)
                           pressedMomentaryId = null
                         } else if (!isDragging && totalMovedPx < dragSlopPx * 2.5f) {
                           val upWorld = screenPxToWorldDp(if (lastPos != Offset.Unspecified) lastPos else downPos)
@@ -1530,16 +1558,37 @@ fun WorkbenchScreen(
             }
             drawContext.canvas.restore()
 
-            if (comp.label.isNotBlank()) {
-              drawCenteredLabel(
-                measurer = measurer,
-                text = comp.label,
-                center = Offset(centerPx.x, topPx + compH + 10f * pxPerDp),
-                color = if (isEnergized) SimulubEmeraldDark else Color(0xFF4B5563),
-                fontSizeSp = 10f,
-                bold = true,
-              )
-            }
+            val englishName = comp.resolvedDisplayName(state.customComponents)
+            val canvasCaption = if (comp.label.isNotBlank()) "${comp.label} • $englishName" else englishName
+            val captionCenterY = topPx + compH + 11.5f * pxPerDp
+            val captionStyle = TextStyle(
+              color = if (isEnergized) SimulubEmeraldDark else Color(0xFF1E293B),
+              fontSize = 9.0f.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            val captionLayout = measurer.measure(canvasCaption, style = captionStyle)
+            val pillW = captionLayout.size.width + 10f * pxPerDp
+            val pillH = captionLayout.size.height + 4f * pxPerDp
+            drawRoundRect(
+              color = if (isEnergized) Color(0xFFE8F7F0) else Color(0xE8FFFFFF),
+              topLeft = Offset(centerPx.x - pillW / 2f, captionCenterY - pillH / 2f),
+              size = Size(pillW, pillH),
+              cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f * pxPerDp, 4f * pxPerDp),
+            )
+            drawRoundRect(
+              color = if (isEnergized) SimulubEmerald.copy(alpha = 0.55f) else Color(0xFFCBD5E1),
+              topLeft = Offset(centerPx.x - pillW / 2f, captionCenterY - pillH / 2f),
+              size = Size(pillW, pillH),
+              cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f * pxPerDp, 4f * pxPerDp),
+              style = Stroke(width = 0.9f * pxPerDp),
+            )
+            drawText(
+              textLayoutResult = captionLayout,
+              topLeft = Offset(
+                centerPx.x - captionLayout.size.width / 2f,
+                captionCenterY - captionLayout.size.height / 2f,
+              ),
+            )
           }
 
           // ── LAYER 2: All Circuit Wires + Live Drag Preview (Power=Thick, Control=Thin!) ──
@@ -3008,6 +3057,37 @@ private fun rotatedSize(
   val w = comp.resolvedWidthDp(customDefs)
   val h = comp.resolvedHeightDp(customDefs)
   return if (comp.rotation % 180 == 90) h to w else w to h
+}
+
+private fun detectPushbuttonZone(
+  worldDp: Offset,
+  comp: PlacedComponent,
+  customDefs: Map<String, CustomComponentDef> = emptyMap(),
+): Int {
+  if (comp.type != ComponentType.PUSHBUTTON_STATION_2 && comp.type != ComponentType.PUSHBUTTON_STATION_3) {
+    return 0
+  }
+  val uw = comp.resolvedWidthDp(customDefs).coerceAtLeast(1f)
+  val uh = comp.resolvedHeightDp(customDefs).coerceAtLeast(1f)
+  val (bw, bh) = rotatedSize(comp, customDefs)
+  val px = worldDp.x - (comp.x + bw / 2f)
+  val py = worldDp.y - (comp.y + bh / 2f)
+  val (ux, uy) = when ((comp.rotation % 360 + 360) % 360) {
+    90 -> (py + uw / 2f) to (-px + uh / 2f)
+    180 -> (-px + uw / 2f) to (-py + uh / 2f)
+    270 -> (-py + uw / 2f) to (px + uh / 2f)
+    else -> (px + uw / 2f) to (py + uh / 2f)
+  }
+  val ny = (uy / uh).coerceIn(0f, 1f)
+  return if (comp.type == ComponentType.PUSHBUTTON_STATION_2) {
+    if (ny < 0.50f) 1 else 2
+  } else {
+    when {
+      ny < 0.38f -> 1
+      ny < 0.67f -> 2
+      else -> 3
+    }
+  }
 }
 
 private fun rotatedTerminalOffset(

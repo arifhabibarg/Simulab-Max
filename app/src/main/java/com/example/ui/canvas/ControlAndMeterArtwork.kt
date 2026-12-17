@@ -236,8 +236,15 @@ fun DrawScope.drawControlSensorMeterOther(
     ComponentType.LEVEL_CTRL_RELAY -> {
       drawRoundRect(Color(0xFFCFD8DC), Offset(w * 0.04f, h * 0.04f), Size(w * 0.92f, h * 0.92f), CornerRadius(6f, 6f))
       drawRoundRect(Color.White, Offset(w * 0.14f, h * 0.24f), Size(w * 0.72f, h * 0.44f), CornerRadius(4f, 4f))
-      drawCenteredLabel(measurer, "CHINT JYB-714", Offset(w * 0.50f, h * 0.36f), ChintBlue, 6f)
-      drawCircle(if (isEnergized && isOn) Color(0xFF00E676) else Color(0xFF90A4AE), 4.5f, Offset(w * 0.50f, h * 0.54f))
+      drawCenteredLabel(measurer, "CHINT JYB-714", Offset(w * 0.50f, h * 0.34f), ChintBlue, 6f)
+      drawCircle(if (isEnergized && isOn) Color(0xFF00E676) else Color(0xFF90A4AE), 4.5f, Offset(w * 0.50f, h * 0.49f))
+      drawCenteredLabel(
+        measurer,
+        if (isEnergized && isOn) "PUMP ON" else "STANDBY",
+        Offset(w * 0.50f, h * 0.61f),
+        if (isEnergized && isOn) Color(0xFF15803D) else Color(0xFF4B5563),
+        5.0f,
+      )
     }
 
     ComponentType.AUXILIARY_RELAY_AC,
@@ -267,12 +274,25 @@ fun DrawScope.drawControlSensorMeterOther(
         cornerRadius = CornerRadius(4f, 4f),
       )
       drawRoundRect(Color(0xFF90A4AE), Offset(w * 0.06f, h * 0.21f), Size(w * 0.88f, h * 0.58f), CornerRadius(4f, 4f), style = Stroke(1.4f))
-      // Internal copper coil yoke & dual contact blades
+      // Internal copper coil yoke & pivoting contact blades (shift clearly toward NO when energized)
       drawRoundRect(Color(0xFF2B3036), Offset(w * 0.14f, h * 0.34f), Size(w * 0.72f, h * 0.12f), CornerRadius(2f, 2f))
+      val bladeTilt = if (isEnergized) w * 0.045f else -w * 0.02f
       for (bx in listOf(0.22f, 0.41f, 0.59f, 0.78f)) {
-        drawRoundRect(Color(0xFFC58258), Offset(w * (bx - 0.045f), h * 0.44f), Size(w * 0.09f, h * 0.28f), CornerRadius(2f, 2f))
+        val baseX = w * bx
+        drawLine(
+          color = Color(0xFFB45309),
+          start = Offset(baseX, h * 0.70f),
+          end = Offset(baseX + bladeTilt, h * 0.45f),
+          strokeWidth = 4.2f,
+          cap = StrokeCap.Round,
+        )
+        drawCircle(
+          color = if (isEnergized) Color(0xFF22C55E) else Color(0xFFF59E0B),
+          radius = 3.2f,
+          center = Offset(baseX + bladeTilt, h * 0.46f),
+        )
       }
-      drawCenteredLabel(measurer, "8-PIN RELAY", Offset(w * 0.50f, h * 0.40f), Color.White, 5.2f)
+      drawCenteredLabel(measurer, "OMRON MY2", Offset(w * 0.50f, h * 0.40f), Color.White, 5.0f)
       drawCenteredLabel(
         measurer,
         if (isEnergized) "COIL ON" else "220V AC",
@@ -398,9 +418,14 @@ fun DrawScope.drawControlSensorMeterOther(
     }
 
     ComponentType.FLUOR_STARTER -> {
+      if (isEnergized) {
+        drawCircle(Color(0xFFFF9800).copy(alpha = 0.40f), radius = w * 0.36f, center = Offset(w * 0.50f, h * 0.52f))
+      }
       drawRoundRect(Color(0xFFF5F7FA), Offset(w * 0.20f, h * 0.16f), Size(w * 0.60f, h * 0.76f), CornerRadius(12f, 12f))
       drawRoundRect(Color(0xFFB0BEC5), Offset(w * 0.20f, h * 0.16f), Size(w * 0.60f, h * 0.76f), CornerRadius(12f, 12f), style = Stroke(1.5f))
-      drawCenteredLabel(measurer, "CHINT", Offset(w * 0.50f, h * 0.54f), ChintBlue, 6f)
+      drawCircle(if (isEnergized) Color(0xFFFF9800) else Color(0xFFCFD8DC), radius = 3.5f, center = Offset(w * 0.50f, h * 0.38f))
+      drawCenteredLabel(measurer, "CHINT", Offset(w * 0.50f, h * 0.58f), ChintBlue, 5.8f)
+      drawCenteredLabel(measurer, "S10", Offset(w * 0.50f, h * 0.74f), Color(0xFF475569), 5.0f)
     }
 
     // ── SENSOR DEVICES ──────────────────────────────────────────────────────
@@ -548,9 +573,50 @@ fun DrawScope.drawControlSensorMeterOther(
     ComponentType.TERMINAL_BLOCK_2,
     ComponentType.TERMINAL_BLOCK_3,
     ComponentType.TERMINAL_BLOCK_4,
-    ComponentType.TERMINAL_BLOCK_6 -> {
-      drawRoundRect(Color(0xFF263238), Offset(w * 0.06f, h * 0.06f), Size(w * 0.88f, h * 0.88f), CornerRadius(4f, 4f))
-      drawRoundRect(Color(0xFFD7B889), Offset(w * 0.12f, h * 0.12f), Size(w * 0.76f, h * 0.76f), CornerRadius(3f, 3f), style = Stroke(2f))
+    ComponentType.TERMINAL_BLOCK_6,
+    ComponentType.TERMINAL_BLOCK_12 -> {
+      // Realistic translucent cream-white PA66 polyamide connector strip
+      drawRoundRect(Color(0xFFF3EFE6), Offset(w * 0.03f, h * 0.06f), Size(w * 0.94f, h * 0.88f), CornerRadius(6f, 6f))
+      drawRoundRect(Color(0xFF94A3B8), Offset(w * 0.03f, h * 0.06f), Size(w * 0.94f, h * 0.88f), CornerRadius(6f, 6f), style = Stroke(1.6f))
+      val isVertical = type == ComponentType.TERMINAL_BLOCK_2 || type == ComponentType.TERMINAL_BLOCK_4
+      if (isVertical) {
+        val rows = if (type == ComponentType.TERMINAL_BLOCK_2) 2 else 4
+        val rowRys = if (rows == 2) listOf(0.24f, 0.76f) else listOf(0.14f, 0.38f, 0.62f, 0.86f)
+        for (ry in rowRys) {
+          // Brass tubular sleeve bridging A & B screw terminals horizontally
+          drawRoundRect(
+            color = Color(0xFFD4AF37),
+            topLeft = Offset(w * 0.20f, h * (ry - 0.06f)),
+            size = Size(w * 0.60f, h * 0.12f),
+            cornerRadius = CornerRadius(3f, 3f),
+          )
+        }
+        // Molded dielectric barrier ribs between pins
+        for (i in 1 until rows) {
+          val sepY = h * ((rowRys[i - 1] + rowRys[i]) * 0.5f)
+          drawLine(Color(0xFFCBD5E1), Offset(w * 0.06f, sepY), Offset(w * 0.94f, sepY), strokeWidth = 2.5f)
+        }
+      } else {
+        val pinRxs = when (type) {
+          ComponentType.TERMINAL_BLOCK_3 -> listOf(0.20f, 0.50f, 0.80f)
+          ComponentType.TERMINAL_BLOCK_6 -> listOf(0.10f, 0.26f, 0.42f, 0.58f, 0.74f, 0.90f)
+          else -> (1..12).map { 0.06f + ((it - 1) / 11f) * 0.88f }
+        }
+        for (rx in pinRxs) {
+          // Brass tubular insert sleeve bridging top A and bottom B screw terminals
+          drawRoundRect(
+            color = Color(0xFFD4AF37),
+            topLeft = Offset(w * rx - 5f, h * 0.18f),
+            size = Size(10f, h * 0.64f),
+            cornerRadius = CornerRadius(3f, 3f),
+          )
+        }
+        // Molded PA66 barrier ribs between adjacent poles
+        for (i in 1 until pinRxs.size) {
+          val sepX = w * ((pinRxs[i - 1] + pinRxs[i]) * 0.5f)
+          drawLine(Color(0xFFCBD5E1), Offset(sepX, h * 0.09f), Offset(sepX, h * 0.91f), strokeWidth = 2.2f)
+        }
+      }
     }
 
     else -> Unit

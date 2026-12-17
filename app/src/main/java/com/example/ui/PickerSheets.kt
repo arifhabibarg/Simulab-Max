@@ -411,6 +411,7 @@ fun ComponentPickerSheet(
       } else {
         val items = ComponentType.entries.filter {
           it != ComponentType.CUSTOM_PHOTO &&
+            it.showInPicker &&
             it.category == cat && (
               q.isEmpty() ||
                 it.displayName.lowercase().contains(q) ||
@@ -653,8 +654,8 @@ fun ComponentPickerSheet(
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = type.chintModel.removePrefix("CHINT "),
-                    fontSize = 8.5.sp,
+                    text = type.chintModel,
+                    fontSize = 8.2.sp,
                     lineHeight = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF005BAC),

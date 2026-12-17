@@ -111,6 +111,7 @@ data class SimulationSnapshot(
   val timerTriggered: Set<String> = emptySet(),
   val trippedComponents: Set<String> = emptySet(),
   val faultMessage: String? = null,
+  val hintMessage: String? = null,
 )
 
 const val POWER_BUS_ID = "POWER_BUS"

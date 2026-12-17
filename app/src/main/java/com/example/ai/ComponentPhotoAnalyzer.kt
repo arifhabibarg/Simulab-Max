@@ -127,6 +127,14 @@ class ComponentPhotoAnalyzer {
       - Include ALL functional wiring terminals visible (e.g. 1/L1, 3/L2, 5/L3, 2/T1, 4/T2, 6/T3, A1, A2, NO/NC auxiliary contacts, 95-98, or 8-pin octal pins).
       - If duplicate coil pins appear top and bottom (like A1/A2 on NXC contactors), expose primary clearly visible coil screws cleanly once.
       - Classify tone carefully: LINE for power L/T poles, COIL for A1/A2/X1/X2/coil pins 2 & 7, NO for normally-open pins, NC for normally-closed pins, COMMON for COM/1/8/15, NEUTRAL for N, PE for earth.
+      - STRICT INTERNAL SWITCHING LINK RULES BY ROLE:
+        * Never include coilPinA <-> coilPinB inside idleLinks or activeLinks (coil winding is not a dead short).
+        * BREAKER: idleLinks MUST be empty `[]`; activeLinks contain input-to-output poles (`1->2`, `3->4`, `5->6`, `N->N`).
+        * OVERLOAD_RELAY: idleLinks contain `L1->T1`, `L2->T2`, `L3->T3` AND NC contact `95->96`; activeLinks (tripped state) MUST STILL keep `L1->T1`, `L2->T2`, `L3->T3`, DROP `95->96`, and CLOSE NO contact `97->98`. Never link `95-97` or `96-98`!
+        * CONTACTOR / RELAY: idleLinks hold ONLY NC pairs (e.g. `21NC->22NC`, `1->4`); activeLinks hold main NO poles & NO aux pairs (e.g. `1L1->2T1`, `13NO->14NO`, `1->3`).
+        * TIMER: idleLinks hold `15->16` (or `8->5`); activeLinks hold `15->18` (or `8->6`).
+        * PUSHBUTTON_MOMENTARY: idleLinks hold NC `11->12`; activeLinks hold NO `23->24` (do not invert them!).
+        * INDICATOR_LAMP / MOTOR_LOAD: both idleLinks and activeLinks MUST be empty `[]`.
       - Ensure idleLinks and activeLinks only reference valid IDs present in terminals[].
       """.trimIndent(),
     )
@@ -353,8 +361,16 @@ class ComponentPhotoAnalyzer {
         }
       }
 
-      val idleLinks = parseLinks("idleLinks")
-      val activeLinks = parseLinks("activeLinks")
+      val rawIdleLinks = parseLinks("idleLinks")
+      val rawActiveLinks = parseLinks("activeLinks")
+      val (idleLinks, activeLinks) = sanitizeCustomComponentLinks(
+        role = role,
+        terminals = terminals,
+        coilPinA = coilPinA,
+        coilPinB = coilPinB,
+        rawIdleLinks = rawIdleLinks,
+        rawActiveLinks = rawActiveLinks,
+      )
 
       Result.success(
         AnalyzedComponentDraft(
@@ -455,5 +471,68 @@ class ComponentPhotoAnalyzer {
     val outRx = (targetX / w).coerceIn(0.03f, 0.97f)
     val outRy = (targetY / h).coerceIn(0.03f, 0.97f)
     return outRx to outRy
+  }
+
+  companion object {
+    internal fun sanitizeCustomComponentLinks(
+      role: CustomComponentRole,
+      terminals: List<TerminalSpec>,
+      coilPinA: String?,
+      coilPinB: String?,
+      rawIdleLinks: List<CustomLinkPair>,
+      rawActiveLinks: List<CustomLinkPair>,
+    ): Pair<List<CustomLinkPair>, List<CustomLinkPair>> {
+      val validIds = terminals.map { it.id }.toSet()
+      val coilPair = if (coilPinA != null && coilPinB != null) setOf(coilPinA, coilPinB) else null
+
+      fun cleanList(list: List<CustomLinkPair>): List<CustomLinkPair> {
+        val seen = mutableSetOf<Set<String>>()
+        return list.filter { link ->
+          if (link.fromId == link.toId) return@filter false
+          if (link.fromId !in validIds || link.toId !in validIds) return@filter false
+          val pairSet = setOf(link.fromId, link.toId)
+          if (coilPair != null && pairSet == coilPair) return@filter false
+          seen.add(pairSet)
+        }
+      }
+
+      val cleanIdle = cleanList(rawIdleLinks)
+      val cleanActive = cleanList(rawActiveLinks)
+
+      return when (role) {
+        CustomComponentRole.INDICATOR_LAMP,
+        CustomComponentRole.MOTOR_LOAD -> emptyList<CustomLinkPair>() to emptyList()
+
+        CustomComponentRole.BREAKER -> emptyList<CustomLinkPair>() to cleanActive
+
+        CustomComponentRole.OVERLOAD_RELAY -> {
+          val powerPairs = listOf("L1" to "T1", "L2" to "T2", "L3" to "T3", "1L1" to "2T1", "3L2" to "4T2", "5L3" to "6T3")
+            .filter { (a, b) -> a in validIds && b in validIds }
+            .map { (a, b) -> CustomLinkPair(a, b) }
+          val has95 = "95" in validIds
+          val has96 = "96" in validIds
+          val has97 = "97" in validIds
+          val has98 = "98" in validIds
+
+          val fixedIdle = if (has95 && has96) {
+            (cleanIdle.filterNot { setOf(it.fromId, it.toId) == setOf("97", "98") } + CustomLinkPair("95", "96") + powerPairs)
+              .distinctBy { setOf(it.fromId, it.toId) }
+          } else {
+            (cleanIdle + powerPairs).distinctBy { setOf(it.fromId, it.toId) }
+          }
+
+          val fixedActive = if (has97 && has98) {
+            (cleanActive.filterNot { setOf(it.fromId, it.toId) == setOf("95", "96") } + CustomLinkPair("97", "98") + powerPairs)
+              .distinctBy { setOf(it.fromId, it.toId) }
+          } else {
+            (cleanActive.filterNot { setOf(it.fromId, it.toId) == setOf("95", "96") } + powerPairs)
+              .distinctBy { setOf(it.fromId, it.toId) }
+          }
+          fixedIdle to fixedActive
+        }
+
+        else -> cleanIdle to cleanActive
+      }
+    }
   }
 }

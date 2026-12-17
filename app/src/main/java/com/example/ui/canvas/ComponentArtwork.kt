@@ -251,10 +251,32 @@ fun DrawScope.drawComponentTerminalLabels(
       }
 
       ComponentType.OVERLOAD_RELAY -> {
-        labelFontSp = 5.8f
+        labelFontSp = 5.4f
         labelLocal = when {
-          spec.ry < 0.25f -> Offset(tx, ty + termRadiusPx + 6.2f * pxPerDp)
-          else -> Offset(tx, ty + termRadiusPx + 5.6f * pxPerDp)
+          spec.ry < 0.25f -> Offset(tx, ty + termRadiusPx + 6.0f * pxPerDp)
+          spec.ry < 0.72f -> Offset(tx, ty - termRadiusPx - 5.0f * pxPerDp)
+          else -> Offset(tx, ty - termRadiusPx - 5.0f * pxPerDp)
+        }
+      }
+
+      ComponentType.TERMINAL_BLOCK_3,
+      ComponentType.TERMINAL_BLOCK_6,
+      ComponentType.TERMINAL_BLOCK_12 -> {
+        labelFontSp = if (type == ComponentType.TERMINAL_BLOCK_12) 4.4f else 5.2f
+        labelLocal = if (spec.ry < 0.50f) {
+          Offset(tx, unrotatedH * 0.50f)
+        } else {
+          continue
+        }
+      }
+
+      ComponentType.TERMINAL_BLOCK_2,
+      ComponentType.TERMINAL_BLOCK_4 -> {
+        labelFontSp = 5.2f
+        labelLocal = if (spec.rx < 0.50f) {
+          Offset(unrotatedW * 0.50f, ty)
+        } else {
+          continue
         }
       }
 
@@ -537,7 +559,7 @@ fun DrawScope.drawComponentGraphic(
     ComponentType.THREE_WAY_SWITCH,
     ComponentType.FOUR_WAY_SWITCH,
     ComponentType.GFCI_OUTLET,
-    ComponentType.OUTLET -> drawNemaSwitchOrOutlet(type, w, h, measurer, isOn, isEnergized)
+    ComponentType.OUTLET -> drawNemaSwitchOrOutlet(type, w, h, measurer, isOn, isEnergized, isTripped)
 
     ComponentType.E_STOP,
     ComponentType.PUSHBUTTON_MOMENTARY_RED,
@@ -572,6 +594,14 @@ fun DrawScope.drawComponentGraphic(
     ComponentType.LAMP -> drawIncandescentLamp(w, h, isEnergized)
     ComponentType.FLUORESCENT_LAMP -> drawFluorescentLamp(w, h, isEnergized)
     ComponentType.BUZZER -> drawBuzzer(w, h, measurer, isEnergized)
+
+    ComponentType.WATER_PUMP -> drawWaterPump(
+      w, h, measurer, motorState, motorAngleDeg,
+    )
+
+    ComponentType.RUN_CAPACITOR -> drawRunCapacitor(
+      w, h, measurer, isEnergized,
+    )
 
     ComponentType.THREE_PHASE_MOTOR,
     ComponentType.THREE_PHASE_MOTOR_6T,
@@ -657,8 +687,14 @@ private fun DrawScope.drawWallPlateDevice(
   isOn: Boolean,
   isEnergized: Boolean,
 ) {
-  val plateColor = Color(0xFFE7BA9E)
-  val borderColor = Color(0xFFC49274)
+  val plateColor = Color(0xFFF3EFE8)
+  val borderColor = Color(0xFFBDB5A6)
+  drawRoundRect(
+    color = Color(0x33000000),
+    topLeft = Offset(w * 0.08f, h * 0.08f),
+    size = Size(w * 0.88f, h * 0.88f),
+    cornerRadius = CornerRadius(8f, 8f),
+  )
   drawRoundRect(
     color = plateColor,
     topLeft = Offset(w * 0.06f, h * 0.06f),
@@ -670,22 +706,33 @@ private fun DrawScope.drawWallPlateDevice(
     topLeft = Offset(w * 0.06f, h * 0.06f),
     size = Size(w * 0.88f, h * 0.88f),
     cornerRadius = CornerRadius(8f, 8f),
-    style = Stroke(width = 2f),
+    style = Stroke(width = 1.8f),
   )
 
   when (type) {
     ComponentType.ONE_WAY_SWITCH -> {
-      val pL = Offset(w * 0.50f, h * 0.14f)
-      val pEnd = if (isOn) Offset(w * 0.50f, h * 0.86f) else Offset(w * 0.28f, h * 0.72f)
-      drawLine(Color(0xFF4CAF50), pL, pEnd, strokeWidth = 3.2f, cap = StrokeCap.Round)
-      drawCenteredLabel(measurer, if (isOn) "ON" else "OFF", Offset(w * 0.50f, h * 0.50f), Color(0xFF4E342E), 7.5f)
+      // Realistic tilted wide rocker paddle with ON fluorescent LED indicator strip
+      drawRoundRect(Color(0xFFD8D2C7), Offset(w * 0.22f, h * 0.22f), Size(w * 0.56f, h * 0.56f), CornerRadius(5f, 5f))
+      drawRoundRect(
+        color = if (isOn) Color(0xFFFFFFFF) else Color(0xFFE7E2D8),
+        topLeft = Offset(w * 0.24f, if (isOn) h * 0.26f else h * 0.22f),
+        size = Size(w * 0.52f, h * 0.50f),
+        cornerRadius = CornerRadius(4f, 4f),
+      )
+      drawRoundRect(
+        color = if (isOn) Color(0xFF16A34A) else Color(0xFF9CA3AF),
+        topLeft = Offset(w * 0.36f, h * 0.62f),
+        size = Size(w * 0.28f, h * 0.06f),
+        cornerRadius = CornerRadius(2f, 2f),
+      )
+      drawCenteredLabel(measurer, if (isOn) "ON" else "OFF", Offset(w * 0.50f, h * 0.44f), Color(0xFF374151), 7.5f)
     }
     ComponentType.TWO_WAY_SWITCH -> {
       val pL = Offset(w * 0.50f, h * 0.14f)
       val pTarget = if (isOn) Offset(w * 0.72f, h * 0.86f) else Offset(w * 0.28f, h * 0.86f)
       drawLine(Color(0xFF2E7D32), pL, pTarget, strokeWidth = 3.2f, cap = StrokeCap.Round)
     }
-    ComponentType.INTERMEDIATE_SWITCH, ComponentType.DOUBLE_TWO_WAY_SWITCH -> {
+    ComponentType.INTERMEDIATE_SWITCH -> {
       val t = type.terminals
       if (t.size >= 4) {
         val c1 = if (isOn) Offset(t[3].rx * w, t[3].ry * h) else Offset(t[2].rx * w, t[2].ry * h)
@@ -694,11 +741,35 @@ private fun DrawScope.drawWallPlateDevice(
         drawLine(Color(0xFF2E7D32), Offset(t[1].rx * w, t[1].ry * h), c2, strokeWidth = 2.8f)
       }
     }
+    ComponentType.DOUBLE_TWO_WAY_SWITCH -> {
+      val t = type.terminals
+      if (t.size >= 6) {
+        val targetA = if (isOn) Offset(t[3].rx * w, t[3].ry * h) else Offset(t[2].rx * w, t[2].ry * h)
+        val targetB = if (isOn) Offset(t[5].rx * w, t[5].ry * h) else Offset(t[4].rx * w, t[4].ry * h)
+        drawLine(Color(0xFF2E7D32), Offset(t[0].rx * w, t[0].ry * h), targetA, strokeWidth = 2.8f)
+        drawLine(Color(0xFF2E7D32), Offset(t[1].rx * w, t[1].ry * h), targetB, strokeWidth = 2.8f)
+      }
+    }
     ComponentType.SWITCHED_SOCKET, ComponentType.SOCKET -> {
-      drawCircle(Color(0xFFD5A284), radius = w * 0.24f, center = Offset(w * 0.50f, h * 0.56f))
-      drawRect(Color(0xFF263238), Offset(w * 0.34f, h * 0.52f), Size(w * 0.08f, h * 0.14f))
-      drawRect(Color(0xFF263238), Offset(w * 0.58f, h * 0.52f), Size(w * 0.08f, h * 0.14f))
-      drawRect(Color(0xFF263238), Offset(w * 0.46f, h * 0.40f), Size(w * 0.08f, h * 0.10f))
+      drawCircle(Color(0xFFD5A284), radius = w * 0.24f, center = Offset(w * 0.50f, h * 0.58f))
+      drawRect(Color(0xFF263238), Offset(w * 0.34f, h * 0.54f), Size(w * 0.08f, h * 0.14f))
+      drawRect(Color(0xFF263238), Offset(w * 0.58f, h * 0.54f), Size(w * 0.08f, h * 0.14f))
+      drawRect(Color(0xFF263238), Offset(w * 0.46f, h * 0.42f), Size(w * 0.08f, h * 0.10f))
+      if (type == ComponentType.SWITCHED_SOCKET) {
+        drawRoundRect(
+          color = if (isOn) Color(0xFF2E7D32) else Color(0xFF6B7280),
+          topLeft = Offset(w * 0.33f, h * 0.23f),
+          size = Size(w * 0.34f, h * 0.12f),
+          cornerRadius = CornerRadius(3f, 3f),
+        )
+        drawCenteredLabel(
+          measurer,
+          if (isOn) "ON" else "OFF",
+          Offset(w * 0.50f, h * 0.29f),
+          Color.White,
+          5.6f,
+        )
+      }
       if (isEnergized) {
         drawCircle(Color(0xFF00E676), radius = 4f, center = Offset(w * 0.78f, h * 0.34f))
       }
@@ -729,6 +800,7 @@ private fun DrawScope.drawNemaSwitchOrOutlet(
   measurer: TextMeasurer,
   isOn: Boolean,
   isEnergized: Boolean,
+  isTripped: Boolean,
 ) {
   // Metal mounting yoke
   drawRect(Color(0xFFB0BEC5), Offset(w * 0.32f, h * 0.03f), Size(w * 0.36f, h * 0.94f))
@@ -746,9 +818,27 @@ private fun DrawScope.drawNemaSwitchOrOutlet(
       drawRect(Color(0xFF212121), Offset(w * 0.57f, cy - 5f), Size(4f, 10f))
     }
     if (type == ComponentType.GFCI_OUTLET) {
-      drawRect(Color(0xFFD32F2F), Offset(w * 0.40f, h * 0.47f), Size(w * 0.20f, h * 0.05f))
+      val pillColor = when {
+        isTripped -> Color(0xFFD92424)
+        isOn -> Color(0xFF16A34A)
+        else -> Color(0xFF6B7280)
+      }
+      drawRoundRect(pillColor, Offset(w * 0.35f, h * 0.455f), Size(w * 0.30f, h * 0.09f), CornerRadius(3f, 3f))
+      drawCenteredLabel(
+        measurer,
+        if (isTripped) "TRIP" else if (isOn) "RESET" else "OFF",
+        Offset(w * 0.50f, h * 0.50f),
+        Color.White,
+        4.6f,
+      )
     }
-    if (isEnergized) drawCircle(Color(0xFF00E676), 4f, Offset(w * 0.50f, h * 0.20f))
+    val ledColor = when {
+      isTripped -> Color(0xFFFF1744)
+      isEnergized -> Color(0xFF00E676)
+      isOn && type == ComponentType.GFCI_OUTLET -> Color(0xFF81C784)
+      else -> Color(0xFF9E9E9E)
+    }
+    drawCircle(ledColor, 3.6f, Offset(w * 0.50f, h * 0.20f))
   } else {
     drawRoundRect(
       color = if (isOn) Color(0xFF2E7D32) else Color(0xFF795548),
@@ -789,33 +879,50 @@ private fun DrawScope.drawPushbuttonOrSelector(
     cornerRadius = CornerRadius(7f, 7f),
   )
 
-  // Plunger shaft + collar
-  val plungerDrop = if (active) h * 0.06f else 0f
-  drawRect(Color(0xFF9EA7B0), Offset(w * 0.38f, h * 0.24f + plungerDrop), Size(w * 0.24f, h * 0.18f))
-  drawRoundRect(Color(0xFF545E66), Offset(w * 0.20f, h * 0.34f), Size(w * 0.60f, h * 0.08f), CornerRadius(3f, 3f))
+  // Plunger shaft + brushed-chrome panel collar bezel
+  val plungerDrop = if (active) h * 0.075f else 0f
+  drawRect(Color(0xFF9EA7B0), Offset(w * 0.39f, h * 0.24f + plungerDrop), Size(w * 0.22f, h * 0.18f))
+  drawRoundRect(Color(0xFF94A3B8), Offset(w * 0.18f, h * 0.33f), Size(w * 0.64f, h * 0.085f), CornerRadius(3f, 3f))
+  drawRoundRect(Color(0xFF475569), Offset(w * 0.18f, h * 0.33f), Size(w * 0.64f, h * 0.085f), CornerRadius(3f, 3f), style = Stroke(1.1f))
 
   if (isIlluminated && isEnergized) {
-    drawCircle(Color(0xFF00E676).copy(alpha = 0.42f), radius = w * 0.36f, center = Offset(w * 0.50f, h * 0.18f + plungerDrop))
+    drawCircle(Color(0xFF00E676).copy(alpha = 0.45f), radius = w * 0.38f, center = Offset(w * 0.50f, h * 0.18f + plungerDrop))
   }
 
-  // Button cap or rotary knob
+  // Button cap or rotary knob with realistic 3D bevel highlight
   if (type == ComponentType.E_STOP) {
-    drawOval(capColor, Offset(w * 0.16f, h * 0.08f + plungerDrop), Size(w * 0.68f, h * 0.22f))
-    drawCenteredLabel(measurer, "E-STOP", Offset(w * 0.50f, h * 0.18f + plungerDrop), Color.White, 6.5f)
+    drawOval(Color(0xFF7F1D1D), Offset(w * 0.15f, h * 0.10f + plungerDrop), Size(w * 0.70f, h * 0.23f))
+    drawOval(capColor, Offset(w * 0.16f, h * 0.07f + plungerDrop), Size(w * 0.68f, h * 0.21f))
+    drawOval(Color.White.copy(alpha = 0.22f), Offset(w * 0.24f, h * 0.09f + plungerDrop), Size(w * 0.36f, h * 0.07f))
+    drawCenteredLabel(measurer, "E-STOP", Offset(w * 0.50f, h * 0.175f + plungerDrop), Color.White, 6.2f)
   } else if (type == ComponentType.SELECTOR_SWITCH) {
-    drawRoundRect(Color(0xFF37474F), Offset(w * 0.26f, h * 0.10f), Size(w * 0.48f, h * 0.24f), CornerRadius(6f, 6f))
-    rotate(if (active) 35f else -35f, pivot = Offset(w * 0.50f, h * 0.22f)) {
-      drawRoundRect(Color.White, Offset(w * 0.46f, h * 0.10f), Size(w * 0.08f, h * 0.22f), CornerRadius(2f, 2f))
+    drawCircle(Color(0xFF94A3B8), radius = w * 0.21f, center = Offset(w * 0.50f, h * 0.21f))
+    drawCircle(Color(0xFF1F2429), radius = w * 0.18f, center = Offset(w * 0.50f, h * 0.21f))
+    rotate(if (active) 38f else -38f, pivot = Offset(w * 0.50f, h * 0.21f)) {
+      drawRoundRect(Color(0xFF334155), Offset(w * 0.44f, h * 0.07f), Size(w * 0.12f, h * 0.28f), CornerRadius(3f, 3f))
+      drawLine(Color.White, Offset(w * 0.50f, h * 0.09f), Offset(w * 0.50f, h * 0.20f), strokeWidth = 2.4f, cap = StrokeCap.Round)
     }
   } else {
     drawRoundRect(
-      color = capColor,
-      topLeft = Offset(w * 0.22f, h * 0.10f + plungerDrop),
-      size = Size(w * 0.56f, h * 0.16f),
+      color = capColor.copy(alpha = 0.7f),
+      topLeft = Offset(w * 0.22f, h * 0.115f + plungerDrop),
+      size = Size(w * 0.56f, h * 0.155f),
       cornerRadius = CornerRadius(6f, 6f),
     )
+    drawRoundRect(
+      color = capColor,
+      topLeft = Offset(w * 0.22f, h * 0.085f + plungerDrop),
+      size = Size(w * 0.56f, h * 0.15f),
+      cornerRadius = CornerRadius(6f, 6f),
+    )
+    drawRoundRect(
+      color = Color.White.copy(alpha = 0.24f),
+      topLeft = Offset(w * 0.27f, h * 0.10f + plungerDrop),
+      size = Size(w * 0.46f, h * 0.04f),
+      cornerRadius = CornerRadius(3f, 3f),
+    )
     if (isIlluminated) {
-      drawCenteredLabel(measurer, "LED", Offset(w * 0.50f, h * 0.18f + plungerDrop), Color.White, 6f)
+      drawCenteredLabel(measurer, "LED", Offset(w * 0.50f, h * 0.16f + plungerDrop), Color.White, 5.8f)
     }
   }
 
@@ -846,16 +953,35 @@ private fun DrawScope.drawPushbuttonStation(
   drawRoundRect(Color(0xFF1F2429), Offset(w * 0.10f, h * 0.06f), Size(w * 0.80f, h * 0.88f), CornerRadius(8f, 8f))
   drawRoundRect(Color(0xFF37474F), Offset(w * 0.10f, h * 0.06f), Size(w * 0.80f, h * 0.88f), CornerRadius(8f, 8f), style = Stroke(2f))
   val btns = if (type == ComponentType.PUSHBUTTON_STATION_3) {
-    listOf(Color(0xFFD92424) to 0.24f, Color(0xFF28A745) to 0.52f, Color(0xFF1E88E5) to 0.80f)
+    listOf(
+      Triple(Color(0xFFD92424), 0.25f, "STOP"),
+      Triple(Color(0xFF28A745), 0.53f, "FWD"),
+      Triple(Color(0xFF1E88E5), 0.81f, "REV"),
+    )
   } else {
-    listOf(Color(0xFFD92424) to 0.32f, Color(0xFF28A745) to 0.70f)
+    listOf(
+      Triple(Color(0xFFD92424), 0.33f, "STOP"),
+      Triple(Color(0xFF28A745), 0.71f, "START"),
+    )
   }
-  btns.forEachIndexed { idx, (c, ry) ->
-    val active = (idx == 0 && isPressed) || (idx == 1 && selectorPosition == 1) || (idx == 2 && selectorPosition == 2)
-    drawCircle(c, radius = w * 0.16f, center = Offset(w * 0.64f, h * ry))
-    if (active) drawCircle(Color.White, radius = w * 0.07f, center = Offset(w * 0.64f, h * ry))
+  btns.forEachIndexed { idx, (c, ry, text) ->
+    val activeZone = selectorPosition == (idx + 1)
+    val active = isPressed && (activeZone || (selectorPosition == 0 && idx == 0))
+    drawCircle(
+      color = if (active) c.copy(alpha = 0.38f) else Color.Transparent,
+      radius = w * 0.20f,
+      center = Offset(w * 0.65f, h * ry),
+    )
+    drawCircle(c, radius = w * 0.155f, center = Offset(w * 0.65f, h * ry))
+    drawCenteredLabel(
+      measurer,
+      text,
+      Offset(w * 0.65f, h * ry),
+      if (active) Color.White else Color(0xFFE5E7EB),
+      4.5f,
+    )
   }
-  drawLabelText(measurer, "PBS", Offset(w * 0.30f, h * 0.10f), Color(0xFFB0BEC5), 6.5f)
+  drawLabelText(measurer, "PBS", Offset(w * 0.44f, h * 0.09f), Color(0xFFB0BEC5), 5.6f)
 }
 
 private fun DrawScope.drawLimitSwitch(
@@ -1081,6 +1207,109 @@ private fun DrawScope.drawMotor(
   )
 }
 
+private fun DrawScope.drawWaterPump(
+  w: Float,
+  h: Float,
+  measurer: TextMeasurer,
+  motorState: Int,
+  motorAngleDeg: Float,
+) {
+  val running = motorState != 0
+  // Cast-iron suction & top discharge brass ports on left pump volute head
+  drawRoundRect(Color(0xFFC29B38), Offset(w * 0.16f, h * 0.06f), Size(w * 0.14f, h * 0.16f), CornerRadius(3f, 3f))
+  drawRoundRect(Color(0xFF785B12), Offset(w * 0.16f, h * 0.06f), Size(w * 0.14f, h * 0.16f), CornerRadius(3f, 3f), style = Stroke(1.2f))
+  drawRoundRect(Color(0xFFC29B38), Offset(w * 0.02f, h * 0.48f), Size(w * 0.12f, h * 0.18f), CornerRadius(3f, 3f))
+
+  // Animated water jet flow at discharge port when running!
+  if (running) {
+    val phase = ((motorAngleDeg / 360f) % 1f)
+    for (drop in 0..2) {
+      val t = ((phase + drop * 0.33f) % 1f)
+      drawCircle(
+        color = Color(0xFF38BDF8).copy(alpha = 1f - t * 0.7f),
+        radius = (3.4f - t * 1.2f).coerceAtLeast(1.5f),
+        center = Offset(w * 0.23f, h * (0.05f - t * 0.10f)),
+      )
+    }
+  }
+
+  // Pump volute casing (dark slate cast iron) + teal Pedrollo electric motor barrel
+  drawRoundRect(Color(0xFF334155), Offset(w * 0.09f, h * 0.22f), Size(w * 0.28f, h * 0.60f), CornerRadius(10f, 10f))
+  drawRoundRect(Color(0xFF0E7490), Offset(w * 0.34f, h * 0.26f), Size(w * 0.54f, h * 0.52f), CornerRadius(8f, 8f))
+  // Cooling fins on teal motor barrel
+  for (i in 0..4) {
+    val fy = h * (0.33f + i * 0.09f)
+    drawLine(Color(0xFF155E75), Offset(w * 0.40f, fy), Offset(w * 0.84f, fy), 2.2f)
+  }
+  // Black terminal capacitor/connection box on top right (C, R, S)
+  drawRoundRect(Color(0xFF1E293B), Offset(w * 0.38f, h * 0.05f), Size(w * 0.56f, h * 0.23f), CornerRadius(4f, 4f))
+  drawRoundRect(Color(0xFF475569), Offset(w * 0.38f, h * 0.05f), Size(w * 0.56f, h * 0.23f), CornerRadius(4f, 4f), style = Stroke(1.2f))
+
+  // Cast base feet
+  drawRoundRect(Color(0xFF1E293B), Offset(w * 0.16f, h * 0.82f), Size(w * 0.66f, h * 0.10f), CornerRadius(3f, 3f))
+
+  // Spinning impeller/fan wheel at rear (or volute center)
+  val impCenter = Offset(w * 0.23f, h * 0.52f)
+  val impR = minOf(w, h) * 0.13f
+  drawCircle(Color(0xFF1E293B), radius = impR * 1.15f, center = impCenter)
+  rotate(if (running) motorAngleDeg else 0f, pivot = impCenter) {
+    for (b in 0 until 4) {
+      val rad = Math.toRadians((b * 90).toDouble())
+      drawLine(
+        color = if (running) Color(0xFF38BDF8) else Color(0xFF94A3B8),
+        start = impCenter,
+        end = Offset(impCenter.x + (impR * 0.88f * cos(rad)).toFloat(), impCenter.y + (impR * 0.88f * sin(rad)).toFloat()),
+        strokeWidth = 3.8f,
+        cap = StrokeCap.Round,
+      )
+    }
+  }
+  drawCircle(Color(0xFFE2E8F0), radius = impR * 0.28f, center = impCenter)
+
+  drawCenteredLabel(
+    measurer,
+    if (running) "PUMPING" else "220V PUMP",
+    Offset(w * 0.61f, h * 0.52f),
+    if (running) Color(0xFF69F0AE) else Color.White,
+    6.4f,
+  )
+}
+
+private fun DrawScope.drawRunCapacitor(
+  w: Float,
+  h: Float,
+  measurer: TextMeasurer,
+  isEnergized: Boolean,
+) {
+  // Bottom steel M8 mounting stud + hex nut
+  drawRect(Color(0xFF94A3B8), Offset(w * 0.45f, h * 0.86f), Size(w * 0.10f, h * 0.11f))
+  drawRoundRect(Color(0xFF64748B), Offset(w * 0.36f, h * 0.85f), Size(w * 0.28f, h * 0.06f), CornerRadius(2f, 2f))
+
+  // Top molded epoxy cap with dual terminal wells
+  drawRoundRect(Color(0xFFD6DCE2), Offset(w * 0.20f, h * 0.04f), Size(w * 0.60f, h * 0.16f), CornerRadius(5f, 5f))
+
+  // White polypropylene cylindrical body with 3D side shading
+  drawRoundRect(Color(0xFFF8FAFC), Offset(w * 0.16f, h * 0.14f), Size(w * 0.68f, h * 0.72f), CornerRadius(8f, 8f))
+  drawRoundRect(Color(0xFFE2E8F0), Offset(w * 0.64f, h * 0.15f), Size(w * 0.18f, h * 0.70f), CornerRadius(6f, 6f))
+  drawRoundRect(
+    color = if (isEnergized) Color(0xFF16A34A) else Color(0xFF94A3B8),
+    topLeft = Offset(w * 0.16f, h * 0.14f),
+    size = Size(w * 0.68f, h * 0.72f),
+    cornerRadius = CornerRadius(8f, 8f),
+    style = Stroke(if (isEnergized) 2.0f else 1.4f),
+  )
+
+  // Signature blue spec label band
+  drawRoundRect(Color(0xFF1D4ED8), Offset(w * 0.18f, h * 0.32f), Size(w * 0.64f, h * 0.34f), CornerRadius(3f, 3f))
+  drawCenteredLabel(measurer, "CBB60", Offset(w * 0.50f, h * 0.40f), Color.White, 6.4f)
+  drawCenteredLabel(measurer, "25µF", Offset(w * 0.50f, h * 0.51f), Color(0xFFFEF08A), 6.4f)
+  drawCenteredLabel(measurer, "450V~", Offset(w * 0.50f, h * 0.61f), Color(0xFFDBEAFE), 5.0f)
+
+  if (isEnergized) {
+    drawCircle(Color(0xFF22C55E), radius = 4f, center = Offset(w * 0.50f, h * 0.75f))
+  }
+}
+
 private fun DrawScope.drawDinFuse(
   type: ComponentType,
   w: Float,
@@ -1147,76 +1376,88 @@ private fun DrawScope.drawDinBreaker(
       }
     }
 
-    // Crisp white CHNT stamp at upper-left
+    // Crisp white CHNT/MCB brand stamp above toggle track
     drawCenteredLabel(
       measurer,
       "CHNT",
-      Offset(if (poles == 1) w * 0.50f else w * 0.05f + poleW * 0.55f, h * 0.28f),
+      Offset(if (poles == 1) w * 0.50f else w * 0.05f + poleW * 0.55f, h * 0.255f),
       Color(0xFFE5E7EB),
-      if (poles == 1) 6.2f else 6.4f,
+      if (poles == 1) 6.0f else 6.2f,
     )
 
-    // Unified matte black toggle bar with signature red accent tip on right
-    val toggleTop = if (isOn && !isTripped) h * 0.37f else h * 0.48f
-    val barLeft = w * 0.07f
-    val barW = w * 0.86f
-    drawRoundRect(
-      color = Color(0xFF393F46),
-      topLeft = Offset(barLeft, toggleTop),
-      size = Size(barW, h * 0.12f),
-      cornerRadius = CornerRadius(3.5f, 3.5f),
-    )
-    drawRoundRect(
-      color = Color(0xFF171A1D),
-      topLeft = Offset(barLeft, toggleTop),
-      size = Size(barW, h * 0.12f),
-      cornerRadius = CornerRadius(3.5f, 3.5f),
-      style = Stroke(1.2f),
-    )
-    // Red right-edge tip on toggle bar
-    drawRoundRect(
-      color = if (isTripped) Color(0xFFFF5252) else Color(0xFFD93829),
-      topLeft = Offset(barLeft + barW * 0.86f, toggleTop + h * 0.015f),
-      size = Size(barW * 0.08f, h * 0.09f),
-      cornerRadius = CornerRadius(1.5f, 1.5f),
-    )
-
-    // Per-pole I-ON / O-OFF rocker tag + red/green indicator window
+    // Deep vertical toggle slot tracks per pole so UP (ON) vs DOWN (OFF) movement is crystal clear!
+    val slotTop = h * 0.305f
+    val slotH = h * 0.32f
     for (i in 0 until poles) {
       val pxCenter = w * 0.05f + (i + 0.5f) * poleW
       drawRoundRect(
-        color = Color(0xFF1D2126),
-        topLeft = Offset(pxCenter - poleW * 0.34f, h * 0.51f),
-        size = Size(poleW * 0.68f, h * 0.08f),
-        cornerRadius = CornerRadius(2f, 2f),
+        color = Color(0xFF111417),
+        topLeft = Offset(pxCenter - poleW * 0.26f, slotTop),
+        size = Size(poleW * 0.52f, slotH),
+        cornerRadius = CornerRadius(3f, 3f),
       )
-      drawCenteredLabel(
-        measurer,
-        if (isOn && !isTripped) "I-ON" else "OFF",
-        Offset(pxCenter, h * 0.55f),
-        Color(0xFFD1D5DB),
-        if (poles >= 3) 4.4f else 5.0f,
-      )
-      drawRoundRect(
-        color = if (isOn && !isTripped) Color(0xFFD93829) else Color(0xFF16A34A),
-        topLeft = Offset(pxCenter - poleW * 0.16f, h * 0.635f),
-        size = Size(poleW * 0.32f, h * 0.055f),
-        cornerRadius = CornerRadius(1.5f, 1.5f),
-      )
+      // Status flag exposed in the uncovered portion of the real breaker track!
+      if (isTripped) {
+        drawRoundRect(Color(0xFFF59E0B), Offset(pxCenter - poleW * 0.18f, slotTop + slotH * 0.10f), Size(poleW * 0.36f, slotH * 0.80f), CornerRadius(2f, 2f))
+      } else if (isOn) {
+        // Lever flipped UP -> exposes bright RED "I ON" window at bottom of track
+        drawRoundRect(Color(0xFFDC2626), Offset(pxCenter - poleW * 0.20f, slotTop + slotH * 0.52f), Size(poleW * 0.40f, slotH * 0.38f), CornerRadius(2f, 2f))
+        drawCenteredLabel(measurer, "I ON", Offset(pxCenter, slotTop + slotH * 0.71f), Color.White, if (poles >= 3) 4.0f else 4.6f)
+      } else {
+        // Lever dropped DOWN -> exposes bright GREEN "O OFF" window at top of track
+        drawRoundRect(Color(0xFF16A34A), Offset(pxCenter - poleW * 0.20f, slotTop + slotH * 0.08f), Size(poleW * 0.40f, slotH * 0.38f), CornerRadius(2f, 2f))
+        drawCenteredLabel(measurer, "OFF", Offset(pxCenter, slotTop + slotH * 0.27f), Color.White, if (poles >= 3) 4.0f else 4.6f)
+      }
     }
+
+    // Unified 3D toggle bar physically moving UP (ON), CENTER (TRIP), or DOWN (OFF)
+    val toggleTop = when {
+      isTripped -> h * 0.405f
+      isOn -> h * 0.295f
+      else -> h * 0.505f
+    }
+    val barLeft = w * 0.07f
+    val barW = w * 0.86f
+    // Cast drop shadow under protruding lever
+    drawRoundRect(
+      color = Color(0x88000000),
+      topLeft = Offset(barLeft, toggleTop + h * 0.025f),
+      size = Size(barW, h * 0.125f),
+      cornerRadius = CornerRadius(4f, 4f),
+    )
+    drawRoundRect(
+      color = Color(0xFF474F58),
+      topLeft = Offset(barLeft, toggleTop),
+      size = Size(barW, h * 0.12f),
+      cornerRadius = CornerRadius(4f, 4f),
+    )
+    // Bright top bevel rim so lever clearly stands out from the housing
+    drawRoundRect(
+      color = Color(0xFF94A3B8).copy(alpha = 0.55f),
+      topLeft = Offset(barLeft + 2f, toggleTop + 1.5f),
+      size = Size(barW - 4f, h * 0.028f),
+      cornerRadius = CornerRadius(2f, 2f),
+    )
+    // Signature red right tip / ON-state indicator stripe
+    drawRoundRect(
+      color = if (isTripped) Color(0xFFF59E0B) else Color(0xFFE11D48),
+      topLeft = Offset(barLeft + barW * 0.85f, toggleTop + h * 0.018f),
+      size = Size(barW * 0.09f, h * 0.084f),
+      cornerRadius = CornerRadius(1.5f, 1.5f),
+    )
 
     val rating = if (poles >= 3) "NXB-63 C32" else "NXB-63 C16"
     drawCenteredLabel(
       measurer,
-      if (isTripped) "TRIP" else rating,
-      Offset(if (poles == 1) w * 0.50f else w * 0.30f, h * 0.725f),
+      if (isTripped) "TRIPPED" else rating,
+      Offset(w * 0.50f, h * 0.715f),
       if (isTripped) Color(0xFFFF8A80) else Color(0xFFCBD5E1),
-      if (poles == 1) 4.6f else 5.0f,
+      if (poles == 1) 4.4f else 5.0f,
     )
     return
   }
 
-  // Molded light-grey CHINT NXL / NXBLE housing for RCD / RCBO
+  // Molded light-grey Schneider/ABB/CHINT housing for RCD / RCBO
   drawRoundRect(Color(0xFFF1F4F7), Offset(w * 0.03f, h * 0.02f), Size(w * 0.94f, h * 0.96f), CornerRadius(6f, 6f))
   drawRoundRect(Color(0xFF9AA5B1), Offset(w * 0.03f, h * 0.02f), Size(w * 0.94f, h * 0.96f), CornerRadius(6f, 6f), style = Stroke(1.6f))
   // Top & bottom recessed terminal shrouds with vertical pole barriers
@@ -1231,37 +1472,47 @@ private fun DrawScope.drawDinBreaker(
     }
   }
 
-  // CHINT Blue brand header band
-  drawRoundRect(ChintBlue, Offset(w * 0.08f, h * 0.24f), Size(w * 0.84f, h * 0.12f), CornerRadius(2.5f, 2.5f))
-  val seriesCode = when {
-    type == ComponentType.CHINT_RCBO_1PN -> "CHINT NXBLE"
-    else -> "CHINT NXL"
+  // Blue brand header band
+  drawRoundRect(ChintBlue, Offset(w * 0.08f, h * 0.23f), Size(w * 0.84f, h * 0.105f), CornerRadius(2.5f, 2.5f))
+  val seriesCode = if (type == ComponentType.CHINT_RCBO_1PN) "NXBLE RCBO" else "iID / NXL"
+  drawCenteredLabel(measurer, seriesCode, Offset(w * 0.50f, h * 0.282f), Color.White, if (w < 60f) 4.6f else 5.4f)
+
+  // Deep toggle travel track
+  val rcdTrackTop = h * 0.355f
+  val rcdTrackH = h * 0.32f
+  drawRoundRect(Color(0xFFCBD5E1), Offset(w * 0.14f, rcdTrackTop), Size(w * 0.72f, rcdTrackH), CornerRadius(4f, 4f))
+
+  // Status window in track
+  if (isTripped) {
+    drawRoundRect(Color(0xFFF59E0B), Offset(w * 0.32f, rcdTrackTop + rcdTrackH * 0.12f), Size(w * 0.36f, rcdTrackH * 0.76f), CornerRadius(2f, 2f))
+  } else if (isOn) {
+    drawRoundRect(Color(0xFFDC2626), Offset(w * 0.32f, rcdTrackTop + rcdTrackH * 0.58f), Size(w * 0.36f, rcdTrackH * 0.34f), CornerRadius(2f, 2f))
+    drawCenteredLabel(measurer, "I ON", Offset(w * 0.50f, rcdTrackTop + rcdTrackH * 0.75f), Color.White, 4.8f)
+  } else {
+    drawRoundRect(Color(0xFF16A34A), Offset(w * 0.32f, rcdTrackTop + rcdTrackH * 0.08f), Size(w * 0.36f, rcdTrackH * 0.34f), CornerRadius(2f, 2f))
+    drawCenteredLabel(measurer, "OFF", Offset(w * 0.50f, rcdTrackTop + rcdTrackH * 0.25f), Color.White, 4.8f)
   }
-  drawCenteredLabel(measurer, seriesCode, Offset(w * 0.50f, h * 0.30f), Color.White, if (w < 60f) 4.8f else 5.8f)
 
-  // Contact state indicator window (green = OFF safe, red = ON live)
-  drawRoundRect(
-    color = if (isOn && !isTripped) Color(0xFFDC2626) else Color(0xFF16A34A),
-    topLeft = Offset(w * 0.36f, h * 0.38f),
-    size = Size(w * 0.28f, h * 0.055f),
-    cornerRadius = CornerRadius(2f, 2f),
-  )
-
-  // Blue toggle handle (CHINT signature blue)
-  val toggleTop = if (isOn && !isTripped) h * 0.45f else h * 0.57f
+  // Blue toggle handle physically UP (ON) vs DOWN (OFF) vs CENTER (TRIP)
+  val toggleTop = when {
+    isTripped -> h * 0.445f
+    isOn -> h * 0.355f
+    else -> h * 0.535f
+  }
+  drawRoundRect(Color(0x44000000), Offset(w * 0.16f, toggleTop + h * 0.02f), Size(w * 0.68f, h * 0.135f), CornerRadius(4f, 4f))
   drawRoundRect(
     color = if (isTripped) Color(0xFFD32F2F) else ChintCyan,
-    topLeft = Offset(w * 0.14f, toggleTop),
-    size = Size(w * 0.72f, h * 0.16f),
+    topLeft = Offset(w * 0.16f, toggleTop),
+    size = Size(w * 0.68f, h * 0.13f),
     cornerRadius = CornerRadius(4f, 4f),
   )
-  val tag = if (isTripped) "TRIP" else if (isOn) "ON" else "OFF"
-  drawCenteredLabel(measurer, tag, Offset(w * 0.50f, toggleTop + h * 0.08f), Color.White, 7f)
+  val tag = if (isTripped) "TRIP" else if (isOn) "ON ▲" else "OFF ▼"
+  drawCenteredLabel(measurer, tag, Offset(w * 0.50f, toggleTop + h * 0.065f), Color.White, 6.2f)
 
   if (type.name.startsWith("RCD") || type == ComponentType.CHINT_RCBO_1PN) {
-    // Yellow/orange Test button on CHINT NXL / NXBLE
-    drawRoundRect(Color(0xFFF59E0B), Offset(w * 0.66f, h * 0.69f), Size(w * 0.22f, h * 0.09f), CornerRadius(2f, 2f))
-    drawCenteredLabel(measurer, "T", Offset(w * 0.77f, h * 0.735f), Color.White, 5.5f)
+    // Yellow/orange Test button
+    drawRoundRect(Color(0xFFF59E0B), Offset(w * 0.68f, h * 0.69f), Size(w * 0.20f, h * 0.085f), CornerRadius(2f, 2f))
+    drawCenteredLabel(measurer, "T", Offset(w * 0.78f, h * 0.732f), Color.White, 5.2f)
   }
 }
 
@@ -1320,20 +1571,51 @@ private fun DrawScope.drawMoldedBreaker(
 ) {
   val bg = if (type == ComponentType.MPCB) Color(0xFF263238) else Color(0xFFECEFF1)
   drawRoundRect(bg, Offset(w * 0.06f, h * 0.06f), Size(w * 0.88f, h * 0.88f), CornerRadius(6f, 6f))
+  drawRoundRect(
+    color = if (type == ComponentType.MPCB) Color(0xFF111827) else Color(0xFF94A3B8),
+    topLeft = Offset(w * 0.06f, h * 0.06f),
+    size = Size(w * 0.88f, h * 0.88f),
+    cornerRadius = CornerRadius(6f, 6f),
+    style = Stroke(1.5f),
+  )
   drawRoundRect(ChintBlue, Offset(w * 0.10f, h * 0.17f), Size(w * 0.80f, h * 0.12f), CornerRadius(3f, 3f))
-  drawCenteredLabel(measurer, if (type == ComponentType.MPCB) "CHINT NS2-25" else "CHINT NXM-125", Offset(w * 0.50f, h * 0.23f), Color.White, 5.8f)
+  drawCenteredLabel(measurer, if (type == ComponentType.MPCB) "GV2ME MPCB" else "NSX100 MCCB", Offset(w * 0.50f, h * 0.23f), Color.White, 5.4f)
   if (type == ComponentType.MPCB) {
-    drawRoundRect(Color(0xFFD32F2F), Offset(w * 0.28f, h * 0.34f), Size(w * 0.44f, h * 0.16f), CornerRadius(3f, 3f))
-    drawRoundRect(Color(0xFF37474F), Offset(w * 0.28f, h * 0.53f), Size(w * 0.44f, h * 0.16f), CornerRadius(3f, 3f))
-    drawCenteredLabel(measurer, if (isTripped) "TRIP" else if (isOn) "ON" else "STOP", Offset(w * 0.50f, h * 0.42f), Color.White, 6.8f)
+    // Realistic GV2ME: left STOP (red, depressed when OFF) & right START (black, depressed when ON) + amp dial
+    val startShift = if (isOn && !isTripped) 2.5f else 0f
+    val stopShift = if (!isOn || isTripped) 2.5f else 0f
+    drawRoundRect(Color(0xFFD32F2F), Offset(w * 0.24f, h * 0.34f + stopShift), Size(w * 0.23f, h * 0.19f), CornerRadius(3f, 3f))
+    drawCenteredLabel(measurer, "O", Offset(w * 0.355f, h * 0.435f + stopShift), Color.White, 6.2f)
+    drawRoundRect(Color(0xFF111827), Offset(w * 0.53f, h * 0.34f + startShift), Size(w * 0.23f, h * 0.19f), CornerRadius(3f, 3f))
+    drawCenteredLabel(measurer, "I", Offset(w * 0.645f, h * 0.435f + startShift), Color.White, 6.2f)
+    drawRoundRect(Color(0xFF0F172A), Offset(w * 0.24f, h * 0.58f), Size(w * 0.52f, h * 0.16f), CornerRadius(3f, 3f))
+    drawCenteredLabel(
+      measurer,
+      if (isTripped) "TRIPPED" else if (isOn) "ON • RUN" else "OFF",
+      Offset(w * 0.50f, h * 0.66f),
+      if (isTripped) Color(0xFFFF8A80) else if (isOn) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
+      5.8f,
+    )
   } else {
+    // Deep recessed handle pocket moving UP (ON) vs DOWN (OFF) vs CENTER (TRIP)
+    drawRoundRect(Color(0xFF1E293B), Offset(w * 0.28f, h * 0.33f), Size(w * 0.44f, h * 0.38f), CornerRadius(4f, 4f))
+    if (isOn && !isTripped) {
+      drawRoundRect(Color(0xFFDC2626), Offset(w * 0.34f, h * 0.58f), Size(w * 0.32f, h * 0.10f), CornerRadius(2f, 2f))
+    } else if (!isTripped) {
+      drawRoundRect(Color(0xFF16A34A), Offset(w * 0.34f, h * 0.36f), Size(w * 0.32f, h * 0.10f), CornerRadius(2f, 2f))
+    }
+    val leverTop = when {
+      isTripped -> h * 0.44f
+      isOn -> h * 0.34f
+      else -> h * 0.55f
+    }
     drawRoundRect(
-      color = if (isTripped) Color(0xFFD32F2F) else if (isOn) ChintBlue else Color(0xFF78909C),
-      topLeft = Offset(w * 0.34f, if (isOn) h * 0.36f else h * 0.52f),
-      size = Size(w * 0.32f, h * 0.18f),
+      color = if (isTripped) Color(0xFFF59E0B) else if (isOn) Color(0xFF0F172A) else Color(0xFF475569),
+      topLeft = Offset(w * 0.32f, leverTop),
+      size = Size(w * 0.36f, h * 0.15f),
       cornerRadius = CornerRadius(4f, 4f),
     )
-    drawCenteredLabel(measurer, if (isOn) "I" else "O", Offset(w * 0.50f, h * 0.74f), Color(0xFF263238), 7.5f)
+    drawCenteredLabel(measurer, if (isTripped) "TRIP" else if (isOn) "I ON" else "O OFF", Offset(w * 0.50f, h * 0.77f), Color(0xFF1F2937), 6.5f)
   }
 }
 
@@ -1449,12 +1731,41 @@ private fun DrawScope.drawOverloadRelay(
     cornerRadius = CornerRadius(4f, 4f),
     style = Stroke(1.2f),
   )
+  // Visual contact continuity bridges so learners see 95-96 (NC) vs 97-98 (NO) live!
+  if (!isTripped) {
+    drawLine(Color(0xFF22C55E), Offset(w * 0.16f, h * 0.62f), Offset(w * 0.38f, h * 0.62f), strokeWidth = 3.0f, cap = StrokeCap.Round)
+    drawLine(Color(0xFF6B7280), Offset(w * 0.62f, h * 0.62f), Offset(w * 0.69f, h * 0.62f), strokeWidth = 2.0f)
+    drawLine(Color(0xFF6B7280), Offset(w * 0.77f, h * 0.62f), Offset(w * 0.84f, h * 0.62f), strokeWidth = 2.0f)
+  } else {
+    drawLine(Color(0xFFEF4444), Offset(w * 0.16f, h * 0.62f), Offset(w * 0.23f, h * 0.62f), strokeWidth = 2.2f)
+    drawLine(Color(0xFFEF4444), Offset(w * 0.31f, h * 0.62f), Offset(w * 0.38f, h * 0.62f), strokeWidth = 2.2f)
+    drawLine(Color(0xFF22C55E), Offset(w * 0.62f, h * 0.62f), Offset(w * 0.84f, h * 0.62f), strokeWidth = 3.0f, cap = StrokeCap.Round)
+  }
   // Molded terminal barrier ribs
   for (rx in listOf(0.27f, 0.50f, 0.73f)) {
     drawLine(Color(0xFF5A6570), Offset(w * rx, h * 0.55f), Offset(w * rx, h * 0.76f), strokeWidth = 1.6f)
   }
-  drawCenteredLabel(measurer, "NC", Offset(w * 0.27f, h * 0.69f), Color.White, 4.8f)
-  drawCenteredLabel(measurer, "NO", Offset(w * 0.73f, h * 0.69f), Color.White, 4.8f)
+  drawCenteredLabel(
+    measurer,
+    if (!isTripped) "95-96 NC ●" else "95-96 OPEN",
+    Offset(w * 0.27f, h * 0.72f),
+    if (!isTripped) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
+    4.6f,
+  )
+  drawCenteredLabel(
+    measurer,
+    if (isTripped) "97-98 NO ●" else "97-98 NO",
+    Offset(w * 0.73f, h * 0.72f),
+    if (isTripped) Color(0xFFDCFCE7) else Color.White,
+    4.6f,
+  )
+  drawCenteredLabel(
+    measurer,
+    if (isTripped) "TRIPPED" else "NORMAL",
+    Offset(w * 0.71f, h * 0.515f),
+    if (isTripped) Color(0xFFFF8A80) else Color(0xFF86EFAC),
+    4.5f,
+  )
 
   // 4. Bottom grey main power terminal ledge (2/T1, 4/T2, 6/T3)
   drawRoundRect(

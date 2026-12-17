@@ -30,6 +30,7 @@ enum class ComponentType(
   val isInteractive: Boolean = false,
   val isMomentary: Boolean = false,
   val hasTimer: Boolean = false,
+  val showInPicker: Boolean = true,
 ) {
   // ── 1. SWITCHES & PUSH BUTTONS ──────────────────────────────────────────────
   ONE_WAY_SWITCH(
@@ -140,7 +141,7 @@ enum class ComponentType(
     isInteractive = true,
   ),
   E_STOP(
-    displayName = "E-Stop",
+    displayName = "Emergency Stop",
     chintModel = "CHINT NP2-ES542",
     shortPrefix = "ES",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
@@ -172,10 +173,10 @@ enum class ComponentType(
   ),
   THREE_WAY_SWITCH(
     displayName = "3-Way Switch",
-    chintModel = "CHINT N3-3W",
+    chintModel = "Legrand 3-Way",
     shortPrefix = "S",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT N3 Series 3-way changeover switch with Common and traveler terminals.",
+    description = "3-way changeover toggle switch with Common and traveler terminals.",
     widthDp = 82f,
     heightDp = 98f,
     terminals = listOf(
@@ -188,10 +189,10 @@ enum class ComponentType(
   ),
   FOUR_WAY_SWITCH(
     displayName = "4-Way Switch",
-    chintModel = "CHINT N3-4W",
+    chintModel = "Legrand 4-Way",
     shortPrefix = "S",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT N3 Series 4-way reversing switch for multi-location lighting control.",
+    description = "4-way intermediate reversing switch for multi-location lighting control.",
     widthDp = 84f,
     heightDp = 98f,
     terminals = listOf(
@@ -203,11 +204,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   GFCI_OUTLET(
-    displayName = "GFCI&AFCI Outlet",
-    chintModel = "CHINT N3-GFCI",
+    displayName = "GFCI Safety Outlet",
+    chintModel = "Leviton GFCI 20A",
     shortPrefix = "GF",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT Ground-Fault & Arc-Fault circuit interrupter duplex outlet with Test/Reset.",
+    description = "GFCI & AFCI duplex safety outlet (LINE L/N feeds LOAD L2/N2 when ON; tap in Run mode to test/reset earth-fault trip).",
     widthDp = 86f,
     heightDp = 104f,
     terminals = listOf(
@@ -220,11 +221,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   OUTLET(
-    displayName = "Outlet",
-    chintModel = "CHINT N3-OUT",
+    displayName = "Duplex Outlet",
+    chintModel = "Leviton 15A",
     shortPrefix = "XS",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT N3 Series duplex receptacle with hot, neutral, and ground terminals.",
+    description = "Grounded duplex wall power receptacle with hot, neutral, and ground terminals.",
     widthDp = 82f,
     heightDp = 102f,
     terminals = listOf(
@@ -234,11 +235,11 @@ enum class ComponentType(
     ),
   ),
   PUSHBUTTON_MOMENTARY_RED(
-    displayName = "Pushbutton(Momentary)",
+    displayName = "Off Switch (Push Button)",
     chintModel = "CHINT NP2-EA42",
     shortPrefix = "SB",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-EA42 Red momentary Stop pushbutton (11-12 NC, 23-24 NO).",
+    description = "CHINT NP2-EA42 Red momentary Stop / Off push button (11-12 NC, 23-24 NO).",
     widthDp = 76f,
     heightDp = 104f,
     terminals = listOf(
@@ -251,11 +252,11 @@ enum class ComponentType(
     isMomentary = true,
   ),
   PUSHBUTTON_MOMENTARY_GREEN(
-    displayName = "Pushbutton(Momentary)",
+    displayName = "On Switch (Push Button)",
     chintModel = "CHINT NP2-EA31",
     shortPrefix = "SB",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-EA31 Green momentary Start pushbutton (11-12 NC, 23-24 NO).",
+    description = "CHINT NP2-EA31 Green momentary Start / On push button (11-12 NC, 23-24 NO).",
     widthDp = 76f,
     heightDp = 104f,
     terminals = listOf(
@@ -268,11 +269,11 @@ enum class ComponentType(
     isMomentary = true,
   ),
   PUSHBUTTON_LATCHING_RED(
-    displayName = "Pushbutton(Latching)",
+    displayName = "Off Switch (Latching)",
     chintModel = "CHINT NP2-EE42",
     shortPrefix = "SB",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-EE42 Red latching maintained pushbutton. Tap to toggle ON/OFF.",
+    description = "CHINT NP2-EE42 Red latching maintained push button. Tap to toggle ON/OFF.",
     widthDp = 76f,
     heightDp = 104f,
     terminals = listOf(
@@ -284,11 +285,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   PUSHBUTTON_LATCHING_GREEN(
-    displayName = "Pushbutton(Latching)",
+    displayName = "On Switch (Latching)",
     chintModel = "CHINT NP2-EE31",
     shortPrefix = "SB",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-EE31 Green latching maintained pushbutton. Tap to toggle ON/OFF.",
+    description = "CHINT NP2-EE31 Green latching maintained push button. Tap to toggle ON/OFF.",
     widthDp = 76f,
     heightDp = 104f,
     terminals = listOf(
@@ -300,11 +301,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   CHINT_ILLUMINATED_PB(
-    displayName = "Illuminated Pushbutton",
+    displayName = "LED Push Button",
     chintModel = "CHINT NP2-BW3361",
     shortPrefix = "SB",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-BW3361 LED-illuminated momentary pushbutton (11-12 NC, 23-24 NO, X1-X2 220V LED).",
+    description = "CHINT NP2-BW3361 LED-illuminated momentary push button (11-12 NC, 23-24 NO, X1-X2 220V LED).",
     widthDp = 82f,
     heightDp = 112f,
     terminals = listOf(
@@ -319,11 +320,11 @@ enum class ComponentType(
     isMomentary = true,
   ),
   PUSHBUTTON_STATION_2(
-    displayName = "Pushbutton Station",
+    displayName = "Start/Stop Push Button",
     chintModel = "CHINT NP2-B213",
     shortPrefix = "PBS",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-B213 2-button Start/Stop control box (NC Stop + NO Start).",
+    description = "CHINT NP2-B213 2-button Start/Stop station (Tap top Red for 11-12 Stop NC, bottom Green for 23-24 Start NO).",
     widthDp = 96f,
     heightDp = 110f,
     terminals = listOf(
@@ -336,11 +337,11 @@ enum class ComponentType(
     isMomentary = true,
   ),
   PUSHBUTTON_STATION_3(
-    displayName = "Pushbutton Station 3",
+    displayName = "Fwd/Rev Push Button",
     chintModel = "CHINT NP2-B324",
     shortPrefix = "PBS",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT NP2-B324 3-button industrial station (Stop / Forward / Reverse).",
+    description = "CHINT NP2-B324 3-button station (Top Red Stop 11-12 NC, Mid Green Fwd 23-24 NO, Bottom Blue Rev 33-34 NO).",
     widthDp = 98f,
     heightDp = 124f,
     terminals = listOf(
@@ -371,7 +372,7 @@ enum class ComponentType(
     isInteractive = true,
   ),
   LIMIT_SWITCH_LATCHING(
-    displayName = "Limit Switch(Latching)",
+    displayName = "Limit Switch (Latch)",
     chintModel = "CHINT YBLX-K1",
     shortPrefix = "SQ",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
@@ -387,11 +388,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   LIMIT_SWITCH_MOMENTARY(
-    displayName = "Limit Switch(Momentary)",
-    chintModel = "CHINT YBLX-ME/8108",
+    displayName = "Limit Switch (Spring)",
+    chintModel = "Omron WLCA2-2",
     shortPrefix = "SQ",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
-    description = "CHINT YBLX-ME/8108 adjustable roller arm limit switch (spring return).",
+    description = "Omron WLCA2-2 adjustable roller arm limit switch (spring return).",
     widthDp = 78f,
     heightDp = 108f,
     terminals = listOf(
@@ -404,7 +405,7 @@ enum class ComponentType(
     isMomentary = true,
   ),
   FOOT_SWITCH_NO(
-    displayName = "Foot Switch(NO)",
+    displayName = "Foot Switch (NO)",
     chintModel = "CHINT YBLT-1/NO",
     shortPrefix = "SF",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
@@ -419,7 +420,7 @@ enum class ComponentType(
     isMomentary = true,
   ),
   FOOT_SWITCH_NC(
-    displayName = "Foot Switch(NC)",
+    displayName = "Foot Switch (NC)",
     chintModel = "CHINT YBLT-1/NC",
     shortPrefix = "SF",
     category = ComponentCategory.SWITCHES_PUSH_BUTTONS,
@@ -471,7 +472,7 @@ enum class ComponentType(
 
   // ── 2. ELECTRICAL DEVICES ───────────────────────────────────────────────────
   PILOT_LIGHT_GREEN(
-    displayName = "Pilot Light",
+    displayName = "Pilot Light (Green)",
     chintModel = "CHINT ND16-22G",
     shortPrefix = "HG",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -484,7 +485,7 @@ enum class ComponentType(
     ),
   ),
   PILOT_LIGHT_RED(
-    displayName = "Pilot Light",
+    displayName = "Pilot Light (Red)",
     chintModel = "CHINT ND16-22R",
     shortPrefix = "HR",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -497,7 +498,7 @@ enum class ComponentType(
     ),
   ),
   PILOT_LIGHT_YELLOW(
-    displayName = "Pilot Light",
+    displayName = "Pilot Light (Yellow)",
     chintModel = "CHINT ND16-22Y",
     shortPrefix = "HY",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -510,7 +511,7 @@ enum class ComponentType(
     ),
   ),
   LAMP(
-    displayName = "Lamp",
+    displayName = "Lamp (Bulb)",
     chintModel = "CHINT NL-E27",
     shortPrefix = "EL",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -523,7 +524,7 @@ enum class ComponentType(
     ),
   ),
   FLUORESCENT_LAMP(
-    displayName = "Fluorescent Lamp",
+    displayName = "Tube Light (Fluorescent)",
     chintModel = "CHINT NFL-T8",
     shortPrefix = "FL",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -536,7 +537,7 @@ enum class ComponentType(
     ),
   ),
   BUZZER(
-    displayName = "Buzzer",
+    displayName = "Alarm Buzzer",
     chintModel = "CHINT ND16-22SM",
     shortPrefix = "HA",
     category = ComponentCategory.ELECTRICAL_DEVICES,
@@ -548,12 +549,39 @@ enum class ComponentType(
       TerminalSpec("X2", "X2", 0.76f, 0.86f, TerminalTone.NEUTRAL),
     ),
   ),
+  WATER_PUMP(
+    displayName = "Water Pump",
+    chintModel = "Pedrollo PKm60 220V",
+    shortPrefix = "WP",
+    category = ComponentCategory.ELECTRICAL_DEVICES,
+    description = "Single-Phase 220V Water Pump Motor (C Common, R Run, S Start). Connect C to Neutral, R to Line, and Motor Capacitor between R and S.",
+    widthDp = 122f,
+    heightDp = 98f,
+    terminals = listOf(
+      TerminalSpec("C", "C", 0.44f, 0.14f, TerminalTone.NEUTRAL),
+      TerminalSpec("R", "R", 0.66f, 0.14f, TerminalTone.LINE),
+      TerminalSpec("S", "S", 0.88f, 0.14f, TerminalTone.NO),
+    ),
+  ),
+  RUN_CAPACITOR(
+    displayName = "Motor Capacitor",
+    chintModel = "CBB60 25uF 450V",
+    shortPrefix = "C",
+    category = ComponentCategory.ELECTRICAL_DEVICES,
+    description = "450V AC Motor Run Capacitor (25µF) for 1-Phase Water Pump starting winding (connect between R and S).",
+    widthDp = 64f,
+    heightDp = 94f,
+    terminals = listOf(
+      TerminalSpec("C1", "1", 0.30f, 0.12f, TerminalTone.LINE),
+      TerminalSpec("C2", "2", 0.70f, 0.12f, TerminalTone.NO),
+    ),
+  ),
   THREE_PHASE_MOTOR(
     displayName = "3-Phase Motor",
-    chintModel = "CHINT YE3-100L",
+    chintModel = "ABB M3BP 3-Ph",
     shortPrefix = "M",
     category = ComponentCategory.ELECTRICAL_DEVICES,
-    description = "CHINT YE3 Series IE3 3-Phase Induction Motor (U, V, W). Rotates CW/CCW by phase sequence.",
+    description = "ABB / CHINT IE3 3-Phase Induction Motor (U, V, W). Rotates CW/CCW by phase sequence.",
     widthDp = 114f,
     heightDp = 92f,
     terminals = listOf(
@@ -563,11 +591,11 @@ enum class ComponentType(
     ),
   ),
   THREE_PHASE_MOTOR_6T(
-    displayName = "3-Phase Motor (6T)",
-    chintModel = "CHINT YE3-132S",
+    displayName = "3-Phase Star-Delta Motor",
+    chintModel = "ABB M3BP 6-Term",
     shortPrefix = "M",
     category = ComponentCategory.ELECTRICAL_DEVICES,
-    description = "CHINT YE3 6-terminal 3-Phase Motor (U1,V1,W1 / W2,U2,V2) for Star-Delta starters.",
+    description = "6-terminal 3-Phase Motor (U1,V1,W1 / W2,U2,V2) for Star-Delta starters.",
     widthDp = 120f,
     heightDp = 104f,
     terminals = listOf(
@@ -581,10 +609,10 @@ enum class ComponentType(
   ),
   TWO_SPEED_MOTOR(
     displayName = "2-Speed Motor",
-    chintModel = "CHINT YD-112M",
+    chintModel = "Siemens 1LE1 2-Spd",
     shortPrefix = "M2",
     category = ComponentCategory.ELECTRICAL_DEVICES,
-    description = "CHINT YD Series 2-Speed Dahlander 3-phase motor (U1,V1,W1 low / U2,V2,W2 high).",
+    description = "2-Speed Dahlander 3-phase motor (U1,V1,W1 low / U2,V2,W2 high).",
     widthDp = 120f,
     heightDp = 104f,
     terminals = listOf(
@@ -597,11 +625,11 @@ enum class ComponentType(
     ),
   ),
   DC_MOTOR(
-    displayName = "DC Motor",
-    chintModel = "CHINT Z4-100",
+    displayName = "DC Motor (24V)",
+    chintModel = "Siemens Z4 24V DC",
     shortPrefix = "MD",
     category = ComponentCategory.ELECTRICAL_DEVICES,
-    description = "CHINT Z4 Series 24V DC motor (+, -). Polarity controls CW/CCW direction.",
+    description = "24V DC industrial motor (+, -). Polarity controls CW/CCW direction.",
     widthDp = 106f,
     heightDp = 84f,
     terminals = listOf(
@@ -611,10 +639,10 @@ enum class ComponentType(
   ),
   VIBRATION_MOTOR(
     displayName = "Vibration Motor",
-    chintModel = "CHINT YZO-10",
+    chintModel = "OLI MVE-10 3-Ph",
     shortPrefix = "MV",
     category = ComponentCategory.ELECTRICAL_DEVICES,
-    description = "CHINT YZO 3-Phase industrial vibration motor (U, V, W).",
+    description = "3-Phase industrial vibration motor (U, V, W).",
     widthDp = 112f,
     heightDp = 96f,
     terminals = listOf(
@@ -694,11 +722,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCB_1P(
-    displayName = "1P MCB",
-    chintModel = "CHINT NXB-63 1P",
+    displayName = "1P Circuit Breaker",
+    chintModel = "Schneider iC60N 1P",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63 C16 1-Pole Miniature Circuit Breaker (6kA). Tap toggle to switch ON/OFF.",
+    description = "Schneider Acti9 / CHINT NXB-63 1-Pole Miniature Circuit Breaker (C16 6kA). Tap toggle to switch ON/OFF.",
     widthDp = 48f,
     heightDp = 108f,
     terminals = listOf(
@@ -708,11 +736,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCB_2P(
-    displayName = "2P MCB",
-    chintModel = "CHINT NXB-63 2P",
+    displayName = "2P Circuit Breaker",
+    chintModel = "Schneider iC60N 2P",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63 C32 2-Pole Miniature Circuit Breaker (L+N or 2-phase).",
+    description = "Schneider Acti9 / CHINT NXB-63 2-Pole Miniature Circuit Breaker (C32 L+N or 2-phase).",
     widthDp = 76f,
     heightDp = 108f,
     terminals = listOf(
@@ -724,11 +752,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCB_3P(
-    displayName = "3P MCB",
-    chintModel = "CHINT NXB-63 3P",
+    displayName = "3P Circuit Breaker",
+    chintModel = "ABB S203 C32 3P",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63 C32 3-Pole Miniature Circuit Breaker for 380V 3-phase feeders.",
+    description = "ABB / CHINT NXB-63 3-Pole Miniature Circuit Breaker (C32) for 380V 3-phase feeders.",
     widthDp = 102f,
     heightDp = 108f,
     terminals = listOf(
@@ -742,11 +770,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCB_4P(
-    displayName = "4P MCB",
-    chintModel = "CHINT NXB-63 4P",
+    displayName = "4P Circuit Breaker",
+    chintModel = "ABB S204 C63 4P",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63 C63 4-Pole Miniature Circuit Breaker (L1, L2, L3, N).",
+    description = "ABB / CHINT NXB-63 4-Pole Miniature Circuit Breaker (C63 L1, L2, L3, N).",
     widthDp = 124f,
     heightDp = 108f,
     terminals = listOf(
@@ -762,11 +790,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   RCD_1PN(
-    displayName = "1P+N RCD",
-    chintModel = "CHINT NXL-63 1P+N",
+    displayName = "1P+N RCD Breaker",
+    chintModel = "Schneider iID 1P+N",
     shortPrefix = "RC",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXL-63 30mA 1P+N Residual Current Circuit Breaker (RCCB).",
+    description = "30mA 1P+N Residual Current Circuit Breaker (RCCB) for earth-leakage shock protection.",
     widthDp = 76f,
     heightDp = 108f,
     terminals = listOf(
@@ -778,11 +806,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   RCD_2P(
-    displayName = "2P RCD",
-    chintModel = "CHINT NXL-63 2P",
+    displayName = "2P RCD Breaker",
+    chintModel = "ABB F202 2P 30mA",
     shortPrefix = "RC",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXL-63 40A 30mA 2-Pole Residual Current Breaker.",
+    description = "40A 30mA 2-Pole Residual Current Breaker (RCCB).",
     widthDp = 82f,
     heightDp = 108f,
     terminals = listOf(
@@ -794,11 +822,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   RCD_3P(
-    displayName = "3P RCD",
-    chintModel = "CHINT NXL-63 3P",
+    displayName = "3P RCD Breaker",
+    chintModel = "ABB F203 3P 30mA",
     shortPrefix = "RC",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXL-63 3-Pole Residual Current Circuit Breaker.",
+    description = "3-Pole Residual Current Circuit Breaker.",
     widthDp = 106f,
     heightDp = 108f,
     terminals = listOf(
@@ -812,11 +840,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   RCD_4P(
-    displayName = "4P RCD",
-    chintModel = "CHINT NXL-63 4P",
+    displayName = "4P RCD Breaker",
+    chintModel = "Schneider iID 4P 30mA",
     shortPrefix = "RC",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXL-63 63A 30mA 4-Pole Residual Current Device (L1, L2, L3, N).",
+    description = "63A 30mA 4-Pole Residual Current Device (L1, L2, L3, N).",
     widthDp = 128f,
     heightDp = 108f,
     terminals = listOf(
@@ -832,7 +860,7 @@ enum class ComponentType(
     isInteractive = true,
   ),
   CHINT_RCBO_1PN(
-    displayName = "RCBO 1P+N",
+    displayName = "RCBO Breaker (1P+N)",
     chintModel = "CHINT NXBLE-32",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
@@ -848,7 +876,7 @@ enum class ComponentType(
     isInteractive = true,
   ),
   CHINT_SPD_4P(
-    displayName = "SPD Surge Prot",
+    displayName = "Surge Protector (SPD)",
     chintModel = "CHINT NU6-II 4P",
     shortPrefix = "FV",
     category = ComponentCategory.PROTECTION_DEVICES,
@@ -864,11 +892,11 @@ enum class ComponentType(
     ),
   ),
   MCB_1P_US(
-    displayName = "1P MCB (US)",
-    chintModel = "CHINT NXB-63H 1P",
+    displayName = "1P Breaker (Panel)",
+    chintModel = "Square D QO 1P",
     shortPrefix = "CB",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63H high-breaking NEMA-style 1-Pole circuit breaker.",
+    description = "Heavy-duty 1-Pole panelboard circuit breaker.",
     widthDp = 52f,
     heightDp = 108f,
     terminals = listOf(
@@ -878,11 +906,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCB_2P_US(
-    displayName = "2P MCB (US)",
-    chintModel = "CHINT NXB-63H 2P",
+    displayName = "2P Breaker (Panel)",
+    chintModel = "Square D QO 2P",
     shortPrefix = "CB",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXB-63H NEMA-style 2-Pole 240V circuit breaker.",
+    description = "Heavy-duty 2-Pole 240V panelboard circuit breaker.",
     widthDp = 78f,
     heightDp = 108f,
     terminals = listOf(
@@ -894,11 +922,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MCCB(
-    displayName = "MCCB",
-    chintModel = "CHINT NXM-125S",
+    displayName = "MCCB Breaker",
+    chintModel = "Schneider NSX100F",
     shortPrefix = "QF",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXM-125S 3-pole 125A Molded Case Circuit Breaker (50kA industrial).",
+    description = "3-pole 125A Molded Case Circuit Breaker (50kA industrial).",
     widthDp = 98f,
     heightDp = 114f,
     terminals = listOf(
@@ -912,11 +940,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MPCB(
-    displayName = "MPCB",
-    chintModel = "CHINT NS2-25",
+    displayName = "MPCB Motor Breaker",
+    chintModel = "Schneider GV2ME14",
     shortPrefix = "QM",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NS2-25 Motor Protection Circuit Breaker with Start/Stop buttons & overload dial.",
+    description = "Motor Protection Circuit Breaker with Start/Stop pushbuttons & overload dial.",
     widthDp = 98f,
     heightDp = 116f,
     terminals = listOf(
@@ -930,11 +958,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   DISCONNECTOR_3P(
-    displayName = "3P Disconnector",
-    chintModel = "CHINT NH40-100/3P",
+    displayName = "3P Main Isolator",
+    chintModel = "ABB OT100F3",
     shortPrefix = "QS",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NH40-100 3-Pole rotary main isolator switch disconnector.",
+    description = "3-Pole rotary main isolator switch disconnector.",
     widthDp = 104f,
     heightDp = 112f,
     terminals = listOf(
@@ -948,11 +976,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   DISCONNECTOR_4P(
-    displayName = "4P Disconnector",
-    chintModel = "CHINT NH40-100/4P",
+    displayName = "4P Main Isolator",
+    chintModel = "ABB OT100F4",
     shortPrefix = "QS",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NH40-100 4-Pole main isolator switch (L1, L2, L3, N).",
+    description = "4-Pole main isolator switch (L1, L2, L3, N).",
     widthDp = 124f,
     heightDp = 112f,
     terminals = listOf(
@@ -968,11 +996,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   OVERLOAD_RELAY(
-    displayName = "Overload Relay",
-    chintModel = "CHINT NXR-25",
+    displayName = "Thermal Overload Relay",
+    chintModel = "CHINT NXR-25 / LRD22",
     shortPrefix = "FR",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NXR-25 thermal overload relay (95-96 NC trip contact, 97-98 NO alarm). Tap in Run mode to test trip!",
+    description = "Thermal overload relay (95-96 NC opens on trip; 97-98 NO closes alarm). Jumper 95->97 to share Line. Tap in Run mode to test trip!",
     widthDp = 120f,
     heightDp = 144f,
     terminals = listOf(
@@ -990,11 +1018,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MAIN_ELECTRICAL_PANEL(
-    displayName = "Main Electrical Panel",
-    chintModel = "CHINT NX3-DB",
+    displayName = "Main Distribution Box",
+    chintModel = "Schneider Acti9 DB",
     shortPrefix = "MDB",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NX3 distribution board enclosure with main isolator & branch circuits.",
+    description = "Main distribution board enclosure with main isolator & branch circuits.",
     widthDp = 118f,
     heightDp = 128f,
     terminals = listOf(
@@ -1008,11 +1036,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   MOTOR_PROT_RELAY(
-    displayName = "Motor Prot Relay",
+    displayName = "Phase Protection Relay",
     chintModel = "CHINT NJB1-X2",
     shortPrefix = "MPR",
     category = ComponentCategory.PROTECTION_DEVICES,
-    description = "CHINT NJB1-X2 electronic motor protection relay for overload & phase-loss protection.",
+    description = "CHINT NJB1-X2 electronic motor protection relay (95-96 NC opens on trip or phase loss; L1-L2-L3 pass to T1-T2-T3).",
     widthDp = 110f,
     heightDp = 96f,
     terminals = listOf(
@@ -1030,11 +1058,11 @@ enum class ComponentType(
 
   // ── 4. CONTROL DEVICES ──────────────────────────────────────────────────────
   AC_CONTACTOR(
-    displayName = "AC Contactor",
-    chintModel = "CHINT NXC-25",
+    displayName = "Magnetic Contactor",
+    chintModel = "Schneider LC1D25 / NXC-25",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NXC-25 (CJX2) 3-Phase AC Contactor (A1-A2 220V coil, 3 main poles + 13NO-14NO).",
+    description = "25A 3-Phase Magnetic AC Contactor (A1-A2 220V coil, 3 main poles + 13NO-14NO hold contact).",
     widthDp = 128f,
     heightDp = 142f,
     terminals = listOf(
@@ -1051,11 +1079,11 @@ enum class ComponentType(
     ),
   ),
   AC_CONTACTOR_AUX(
-    displayName = "AC Contactor + Aux.",
-    chintModel = "CHINT NXC-25+F4",
+    displayName = "Magnetic Contactor + Aux",
+    chintModel = "Schneider LC1D25+LAD",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NXC-25 Contactor with F4-22 top auxiliary block (13NO-14NO, 21NC-22NC).",
+    description = "Magnetic Contactor with F4/LAD auxiliary block (13NO-14NO, 21NC-22NC interlock).",
     widthDp = 134f,
     heightDp = 152f,
     terminals = listOf(
@@ -1074,11 +1102,11 @@ enum class ComponentType(
     ),
   ),
   CHINT_NXC_65(
-    displayName = "NXC-65 Contactor",
+    displayName = "Magnetic Contactor (65A)",
     chintModel = "CHINT NXC-65",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NXC-65 65A 3-Pole AC Contactor with integrated 21NC/22NC & 13NO/14NO side auxiliary contacts.",
+    description = "CHINT NXC-65 65A 3-Pole Magnetic Contactor with 21NC/22NC & 13NO/14NO side auxiliary contacts.",
     widthDp = 138f,
     heightDp = 156f,
     terminals = listOf(
@@ -1097,11 +1125,11 @@ enum class ComponentType(
     ),
   ),
   CHINT_NXC_100(
-    displayName = "NXC-100 Contactor",
+    displayName = "Magnetic Contactor (100A)",
     chintModel = "CHINT NXC-100",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NXC-100 100A heavy-duty 3-Pole AC Contactor with dual-side 2NO+2NC auxiliary contacts.",
+    description = "CHINT NXC-100 100A heavy-duty 3-Pole Magnetic Contactor with dual-side 2NO+2NC auxiliary contacts.",
     widthDp = 152f,
     heightDp = 162f,
     terminals = listOf(
@@ -1124,11 +1152,11 @@ enum class ComponentType(
     ),
   ),
   CHINT_NC2_150(
-    displayName = "NC2-150 Contactor",
+    displayName = "Magnetic Contactor (150A)",
     chintModel = "CHINT NC2-150+F4",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NC2-150 150A 75kW busbar-lug industrial contactor with F4-22 side auxiliary block (53NO-54NO, 61NC-62NC, 71NC-72NC, 83NO-84NO).",
+    description = "CHINT NC2-150 150A 75kW busbar-lug industrial contactor with F4-22 auxiliary block.",
     widthDp = 166f,
     heightDp = 160f,
     terminals = listOf(
@@ -1151,11 +1179,11 @@ enum class ComponentType(
     ),
   ),
   MODULAR_AC_CONTACTOR(
-    displayName = "Modular AC Contactor",
-    chintModel = "CHINT NCH8-25",
+    displayName = "Modular Contactor (2P)",
+    chintModel = "ABB ESB25-20",
     shortPrefix = "KM",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NCH8-25 DIN-rail 2-pole household modular contactor (A1-A2 coil, 1-2 & 3-4 NO).",
+    description = "DIN-rail 2-pole household modular contactor (A1-A2 coil, 1-2 & 3-4 NO).",
     widthDp = 66f,
     heightDp = 112f,
     terminals = listOf(
@@ -1168,11 +1196,11 @@ enum class ComponentType(
     ),
   ),
   LEVEL_CTRL_RELAY(
-    displayName = "Level Ctrl Rel",
-    chintModel = "CHINT JYB-714",
+    displayName = "Water Level Relay",
+    chintModel = "Omron 61F-G / JYB",
     shortPrefix = "KL",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JYB-714 liquid level controller relay for automatic tank pump control.",
+    description = "Liquid level controller relay for automatic tank water pump control.",
     widthDp = 96f,
     heightDp = 108f,
     terminals = listOf(
@@ -1185,11 +1213,11 @@ enum class ComponentType(
     isInteractive = true,
   ),
   AUXILIARY_RELAY_AC(
-    displayName = "Auxiliary Relay(AC)",
-    chintModel = "CHINT JZX-22F/AC",
+    displayName = "Auxiliary Relay (AC)",
+    chintModel = "Schneider RXM2LB AC",
     shortPrefix = "KA",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JZX-22F (NXA) 220V AC Intermediate Relay (A1-A2 coil, COM/NO/NC).",
+    description = "220V AC Intermediate Control Relay (A1-A2 coil, COM/NO/NC).",
     widthDp = 68f,
     heightDp = 116f,
     terminals = listOf(
@@ -1201,11 +1229,11 @@ enum class ComponentType(
     ),
   ),
   AUXILIARY_RELAY_DC(
-    displayName = "Auxiliary Relay(DC)",
-    chintModel = "CHINT JZX-22F/DC",
+    displayName = "Auxiliary Relay (24V DC)",
+    chintModel = "Schneider RXM2LB DC",
     shortPrefix = "KA",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JZX-22F 24V DC Intermediate Relay (A1+ / A2-, COM/NO/NC).",
+    description = "24V DC Intermediate Control Relay (A1+ / A2-, COM/NO/NC).",
     widthDp = 68f,
     heightDp = 116f,
     terminals = listOf(
@@ -1217,11 +1245,11 @@ enum class ComponentType(
     ),
   ),
   RELAY_8PIN(
-    displayName = "8-Pin Relay (220V)",
-    chintModel = "CHINT JTX-2C 8-Pin",
+    displayName = "8-Pin Control Relay",
+    chintModel = "Omron MY2N 8-Pin",
     shortPrefix = "KA",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "8-Pin transparent DPDT octal relay on screw base (Coil 2-7; Pole 1: 1 COM, 4 NC, 3 NO; Pole 2: 8 COM, 5 NC, 6 NO).",
+    description = "Omron MY2N 8-Pin transparent DPDT octal relay (Coil 2-7; Pole 1: 1 COM, 4 NC, 3 NO; Pole 2: 8 COM, 5 NC, 6 NO).",
     widthDp = 96f,
     heightDp = 136f,
     terminals = listOf(
@@ -1236,11 +1264,11 @@ enum class ComponentType(
     ),
   ),
   ON_DELAY_TIMER(
-    displayName = "On-Delay Timer",
-    chintModel = "CHINT JSZ3A-A",
+    displayName = "On-Delay Timer Relay",
+    chintModel = "Schneider RE17RMMU",
     shortPrefix = "KT",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JSZ3A-A (NTE8) Power-On-Delay Timer Relay (15-18 NO, 15-16 NC).",
+    description = "Power On-Delay Timer Relay (Coil A1-A2, 15-18 NO closes after delay, 15-16 NC).",
     widthDp = 96f,
     heightDp = 112f,
     terminals = listOf(
@@ -1253,11 +1281,11 @@ enum class ComponentType(
     hasTimer = true,
   ),
   OFF_DELAY_TIMER(
-    displayName = "Off-Delay Timer",
+    displayName = "Off-Delay Timer Relay",
     chintModel = "CHINT JSZ3F-A",
     shortPrefix = "KT",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JSZ3F-A Power-Off-Delay Timer Relay holding output ON after de-energization.",
+    description = "Power Off-Delay Timer Relay holding output 15-18 ON after de-energization.",
     widthDp = 96f,
     heightDp = 112f,
     terminals = listOf(
@@ -1270,7 +1298,7 @@ enum class ComponentType(
     hasTimer = true,
   ),
   TWIN_TIMER_RELAY(
-    displayName = "Twin Timer Relay",
+    displayName = "Cyclic Twin Timer",
     chintModel = "CHINT DH48S-S",
     shortPrefix = "KT",
     category = ComponentCategory.CONTROL_DEVICES,
@@ -1287,11 +1315,11 @@ enum class ComponentType(
     hasTimer = true,
   ),
   CHINT_STAR_DELTA_TIMER(
-    displayName = "Star-Delta Timer",
+    displayName = "Star-Delta Timer Relay",
     chintModel = "CHINT JSZ3Y-2",
     shortPrefix = "KT",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT JSZ3Y-2 Star-Delta Starter Timer (15-16 Star ON first -> switches to 15-18 Delta).",
+    description = "Star-Delta Starter Timer Relay (15-16 Star ON first -> switches to 15-18 Delta).",
     widthDp = 96f,
     heightDp = 112f,
     terminals = listOf(
@@ -1304,8 +1332,8 @@ enum class ComponentType(
     hasTimer = true,
   ),
   TIMER_AH3_3(
-    displayName = "AH3-3 Timer (0-30s)",
-    chintModel = "CHINT AH3-3 8-Pin",
+    displayName = "AH3-3 Timer Relay (0-30s)",
+    chintModel = "Omron H3Y-2 / AH3-3",
     shortPrefix = "KT",
     category = ComponentCategory.CONTROL_DEVICES,
     description = "AH3-3 8-pin dial On-Delay Timer 0-30s (Coil 2-7; Inst 1-4 NC / 1-3 NO; Timed 8-5 NC / 8-6 NO).",
@@ -1341,11 +1369,11 @@ enum class ComponentType(
     ),
   ),
   SOLENOID_VALVE_AC(
-    displayName = "Solenoid Valve(AC)",
-    chintModel = "CHINT YV-220A",
+    displayName = "Solenoid Valve (220V AC)",
+    chintModel = "SMC / CHINT 220V",
     shortPrefix = "YV",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT 220V AC pneumatic/hydraulic solenoid coil valve.",
+    description = "220V AC pneumatic/hydraulic solenoid coil valve.",
     widthDp = 104f,
     heightDp = 76f,
     terminals = listOf(
@@ -1354,11 +1382,11 @@ enum class ComponentType(
     ),
   ),
   SOLENOID_VALVE_DC(
-    displayName = "Solenoid Valve(DC)",
-    chintModel = "CHINT YV-24D",
+    displayName = "Solenoid Valve (24V DC)",
+    chintModel = "SMC / CHINT 24V",
     shortPrefix = "YV",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT 24V DC electrically operated pneumatic/fluid solenoid valve.",
+    description = "24V DC electrically operated pneumatic/fluid solenoid valve.",
     widthDp = 104f,
     heightDp = 76f,
     terminals = listOf(
@@ -1367,11 +1395,11 @@ enum class ComponentType(
     ),
   ),
   SSR_AC(
-    displayName = "SSR(AC)",
-    chintModel = "CHINT NSSR-1/AA",
+    displayName = "Solid State Relay (AC)",
+    chintModel = "Fotek SSR-40AA",
     shortPrefix = "SSR",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NSSR Single-Phase AC Solid State Relay (input 3-4 switches AC load 1-2).",
+    description = "Single-Phase AC Solid State Relay (input 3-4 switches AC load 1-2).",
     widthDp = 86f,
     heightDp = 98f,
     terminals = listOf(
@@ -1382,11 +1410,11 @@ enum class ComponentType(
     ),
   ),
   SSR_DC(
-    displayName = "SSR(DC)",
-    chintModel = "CHINT NSSR-1/DD",
+    displayName = "Solid State Relay (DC)",
+    chintModel = "Fotek SSR-40DD",
     shortPrefix = "SSR",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NSSR DC-load Solid State Relay (3+/4- input switches 1+/2- DC load).",
+    description = "DC-load Solid State Relay (3+/4- input switches 1+/2- DC load).",
     widthDp = 86f,
     heightDp = 98f,
     terminals = listOf(
@@ -1397,11 +1425,11 @@ enum class ComponentType(
     ),
   ),
   THREE_PHASE_SSR(
-    displayName = "3-Ph SSR",
+    displayName = "3-Phase Solid State Relay",
     chintModel = "CHINT NSSR-3",
     shortPrefix = "SSR3",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NSSR-3 3-Phase Solid State Relay (A/B/C controlled by +/- DC signal).",
+    description = "3-Phase Solid State Relay (A/B/C controlled by +/- DC signal).",
     widthDp = 114f,
     heightDp = 98f,
     terminals = listOf(
@@ -1416,11 +1444,11 @@ enum class ComponentType(
     ),
   ),
   MAGNETIC_BALLAST(
-    displayName = "Magnetic Ballast",
-    chintModel = "CHINT NBL-40",
+    displayName = "Choke Ballast",
+    chintModel = "Philips / CHINT 40W",
     shortPrefix = "MB",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NBL-40 inductive choke ballast for T8 fluorescent tubes.",
+    description = "Inductive choke ballast for T8 fluorescent tubes.",
     widthDp = 116f,
     heightDp = 64f,
     terminals = listOf(
@@ -1429,11 +1457,11 @@ enum class ComponentType(
     ),
   ),
   E_BALLAST(
-    displayName = "E-Ballast",
-    chintModel = "CHINT NEB-236",
+    displayName = "Electronic Ballast",
+    chintModel = "Philips HF-S 236",
     shortPrefix = "EB",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NEB-236 high-frequency electronic fluorescent ballast (In L/N -> Out).",
+    description = "High-frequency electronic fluorescent ballast (In L/N -> Out).",
     widthDp = 116f,
     heightDp = 68f,
     terminals = listOf(
@@ -1444,11 +1472,11 @@ enum class ComponentType(
     ),
   ),
   FLUOR_STARTER(
-    displayName = "Fluor Starter",
-    chintModel = "CHINT NST-S10",
+    displayName = "Tube Light Starter",
+    chintModel = "Philips S10 4-65W",
     shortPrefix = "ST",
     category = ComponentCategory.CONTROL_DEVICES,
-    description = "CHINT NST-S10 fluorescent lamp glow starter switch.",
+    description = "Fluorescent lamp glow starter switch (S10).",
     widthDp = 56f,
     heightDp = 82f,
     terminals = listOf(
@@ -1521,7 +1549,7 @@ enum class ComponentType(
     chintModel = "CHINT LJ12A3-N/NO",
     shortPrefix = "SN",
     category = ComponentCategory.SENSOR_DEVICES,
-    description = "CHINT LJ12A3 3-wire NPN NO inductive proximity sensor (Brown +, Blue -, Black out).",
+    description = "CHINT LJ12A3 3-wire NPN NO sinking proximity sensor (24V DC: + to +24V, - to 0V; OUT sinks to 0V when triggered).",
     widthDp = 114f,
     heightDp = 64f,
     terminals = listOf(
@@ -1536,7 +1564,7 @@ enum class ComponentType(
     chintModel = "CHINT LJ12A3-N/NC",
     shortPrefix = "SN",
     category = ComponentCategory.SENSOR_DEVICES,
-    description = "CHINT LJ12A3 3-wire NPN NC proximity sensor.",
+    description = "CHINT LJ12A3 3-wire NPN NC sinking proximity sensor (24V DC: + to +24V, - to 0V; OUT sinks to 0V when idle).",
     widthDp = 114f,
     heightDp = 64f,
     terminals = listOf(
@@ -1551,7 +1579,7 @@ enum class ComponentType(
     chintModel = "CHINT LJ12A3-P/NO",
     shortPrefix = "SP",
     category = ComponentCategory.SENSOR_DEVICES,
-    description = "CHINT LJ12A3 3-wire PNP NO sourcing proximity sensor.",
+    description = "CHINT LJ12A3 3-wire PNP NO sourcing proximity sensor (24V DC: + to +24V, - to 0V; OUT sources +24V when triggered).",
     widthDp = 114f,
     heightDp = 64f,
     terminals = listOf(
@@ -1566,7 +1594,7 @@ enum class ComponentType(
     chintModel = "CHINT LJ12A3-P/NC",
     shortPrefix = "SP",
     category = ComponentCategory.SENSOR_DEVICES,
-    description = "CHINT LJ12A3 3-wire PNP NC sourcing proximity sensor.",
+    description = "CHINT LJ12A3 3-wire PNP NC sourcing proximity sensor (24V DC: + to +24V, - to 0V; OUT sources +24V when idle).",
     widthDp = 114f,
     heightDp = 64f,
     terminals = listOf(
@@ -1579,11 +1607,11 @@ enum class ComponentType(
 
   // ── 6. POWER & METERING ─────────────────────────────────────────────────────
   ENERGY_METER_1PH(
-    displayName = "1Ph Energy Meter",
+    displayName = "1-Phase Energy Meter",
     chintModel = "CHINT DDSU666",
     shortPrefix = "kWh",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT DDSU666 Single-Phase DIN-Rail Smart Energy Meter (1:L-in, 2:L-out, 3:N-in, 4:N-out).",
+    description = "Single-Phase DIN-Rail Smart Energy Meter (1:L-in, 2:L-out, 3:N-in, 4:N-out).",
     widthDp = 88f,
     heightDp = 104f,
     terminals = listOf(
@@ -1594,11 +1622,11 @@ enum class ComponentType(
     ),
   ),
   ENERGY_METER_3PH(
-    displayName = "3Ph Energy Meter",
+    displayName = "3-Phase Energy Meter",
     chintModel = "CHINT DTSU666",
     shortPrefix = "kWh",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT DTSU666 3-Phase 4-Wire DIN-Rail Energy Meter showing live voltage and kWh.",
+    description = "3-Phase 4-Wire DIN-Rail Energy Meter showing live voltage and kWh.",
     widthDp = 118f,
     heightDp = 104f,
     terminals = listOf(
@@ -1613,11 +1641,11 @@ enum class ComponentType(
     ),
   ),
   ELECTRICITY_METER(
-    displayName = "Electricity Meter",
+    displayName = "Analog Kilowatt Meter",
     chintModel = "CHINT DD862",
     shortPrefix = "kWh",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT DD862 classic induction kilowatt-hour electricity meter.",
+    description = "Classic kilowatt-hour electricity meter (1:L-in, 2:L-out, 3:N-in, 4:N-out).",
     widthDp = 88f,
     heightDp = 104f,
     terminals = listOf(
@@ -1628,11 +1656,11 @@ enum class ComponentType(
     ),
   ),
   CURRENT_TRANSFORMER(
-    displayName = "Current Transformer",
+    displayName = "Current Transformer (CT)",
     chintModel = "CHINT BH-0.66",
     shortPrefix = "CT",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT BH-0.66 Measurement Current Transformer (P1-P2 primary, S1-S2 secondary).",
+    description = "Measurement Current Transformer (P1-P2 primary, S1-S2 secondary).",
     widthDp = 108f,
     heightDp = 82f,
     terminals = listOf(
@@ -1643,11 +1671,11 @@ enum class ComponentType(
     ),
   ),
   SMPS(
-    displayName = "SMPS",
-    chintModel = "CHINT NDR-120-24",
+    displayName = "24V DC Power Supply (SMPS)",
+    chintModel = "MeanWell NDR-120-24",
     shortPrefix = "PS",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NDR-120-24 DIN-Rail Switching Power Supply (220V AC -> 24V DC regulated).",
+    description = "DIN-Rail Switching Power Supply (220V AC -> 24V DC regulated).",
     widthDp = 108f,
     heightDp = 98f,
     terminals = listOf(
@@ -1663,7 +1691,7 @@ enum class ComponentType(
     chintModel = "CHINT NDK-100VA",
     shortPrefix = "TC",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NDK-100VA step-down control transformer (380V/220V primary -> 24V secondary).",
+    description = "Step-down control transformer (380V/220V primary -> 24V secondary).",
     widthDp = 112f,
     heightDp = 104f,
     terminals = listOf(
@@ -1675,11 +1703,11 @@ enum class ComponentType(
     ),
   ),
   VOLTMETER_AC(
-    displayName = "Voltmeter(AC)",
+    displayName = "Voltmeter (Analog AC)",
     chintModel = "CHINT NP1-V",
     shortPrefix = "PV",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NP1-V Analog AC Panel Voltmeter (0-450V).",
+    description = "Analog AC Panel Voltmeter (0-450V).",
     widthDp = 86f,
     heightDp = 86f,
     terminals = listOf(
@@ -1688,11 +1716,11 @@ enum class ComponentType(
     ),
   ),
   AMMETER_AC(
-    displayName = "Ammeter(AC)",
+    displayName = "Ammeter (Analog AC)",
     chintModel = "CHINT NP1-A",
     shortPrefix = "PA",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NP1-A Analog AC Panel Ammeter.",
+    description = "Analog AC Panel Ammeter.",
     widthDp = 86f,
     heightDp = 86f,
     terminals = listOf(
@@ -1705,7 +1733,7 @@ enum class ComponentType(
     chintModel = "CHINT NPV-D",
     shortPrefix = "PV",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NPV-D LED Digital AC Voltmeter with real-time RMS readout.",
+    description = "LED Digital AC Voltmeter with real-time RMS readout.",
     widthDp = 86f,
     heightDp = 86f,
     terminals = listOf(
@@ -1718,7 +1746,7 @@ enum class ComponentType(
     chintModel = "CHINT NPA-D",
     shortPrefix = "PA",
     category = ComponentCategory.POWER_METERING,
-    description = "CHINT NPA-D LED Digital AC Ammeter for panel load current monitoring.",
+    description = "LED Digital AC Ammeter for panel load current monitoring.",
     widthDp = 86f,
     heightDp = 86f,
     terminals = listOf(
@@ -1729,11 +1757,11 @@ enum class ComponentType(
 
   // ── 7. OTHER ────────────────────────────────────────────────────────────────
   WIRE_NUTS(
-    displayName = "Wire Nuts",
-    chintModel = "CHINT P3-WN",
+    displayName = "Wire Connector Cap",
+    chintModel = "3M / CHINT P3-WN",
     shortPrefix = "WN",
     category = ComponentCategory.OTHER,
-    description = "CHINT insulated twist-on splice connector joining wires at a junction node.",
+    description = "Insulated twist-on splice connector joining wires at a junction node.",
     widthDp = 52f,
     heightDp = 76f,
     terminals = listOf(
@@ -1741,11 +1769,11 @@ enum class ComponentType(
     ),
   ),
   EARTH_BAR_V(
-    displayName = "Earth Bar",
+    displayName = "Earth Busbar (Vertical)",
     chintModel = "CHINT NPE-5V",
     shortPrefix = "PE",
     category = ComponentCategory.OTHER,
-    description = "CHINT NPE Vertical Protective Earth (PE) brass grounding busbar.",
+    description = "Vertical Protective Earth (PE) brass grounding busbar.",
     widthDp = 36f,
     heightDp = 114f,
     terminals = listOf(
@@ -1757,11 +1785,11 @@ enum class ComponentType(
     ),
   ),
   EARTH_BAR_H(
-    displayName = "Earth Bar (H)",
+    displayName = "Earth Busbar (Horizontal)",
     chintModel = "CHINT NPE-5H",
     shortPrefix = "PE",
     category = ComponentCategory.OTHER,
-    description = "CHINT NPE Horizontal Protective Earth (PE) grounding busbar.",
+    description = "Horizontal Protective Earth (PE) grounding busbar.",
     widthDp = 120f,
     heightDp = 36f,
     terminals = listOf(
@@ -1773,11 +1801,11 @@ enum class ComponentType(
     ),
   ),
   NEUTRAL_BAR_V(
-    displayName = "Neutral Bar",
+    displayName = "Neutral Busbar (Vertical)",
     chintModel = "CHINT NNB-5V",
     shortPrefix = "N",
     category = ComponentCategory.OTHER,
-    description = "CHINT NNB Vertical Neutral distribution busbar.",
+    description = "Vertical Neutral distribution busbar.",
     widthDp = 36f,
     heightDp = 114f,
     terminals = listOf(
@@ -1789,11 +1817,11 @@ enum class ComponentType(
     ),
   ),
   NEUTRAL_BAR_H(
-    displayName = "Neutral Bar (H)",
+    displayName = "Neutral Busbar (Horizontal)",
     chintModel = "CHINT NNB-5H",
     shortPrefix = "N",
     category = ComponentCategory.OTHER,
-    description = "CHINT NNB Horizontal Neutral distribution busbar.",
+    description = "Horizontal Neutral distribution busbar.",
     widthDp = 120f,
     heightDp = 36f,
     terminals = listOf(
@@ -1805,11 +1833,11 @@ enum class ComponentType(
     ),
   ),
   SINGLE_TERMINAL(
-    displayName = "Terminal",
-    chintModel = "CHINT NJX-1L",
+    displayName = "Single Wire Terminal",
+    chintModel = "Phoenix UT-4",
     shortPrefix = "X",
     category = ComponentCategory.OTHER,
-    description = "CHINT NJX single pass-through junction terminal.",
+    description = "Single pass-through junction terminal.",
     widthDp = 46f,
     heightDp = 56f,
     terminals = listOf(
@@ -1817,11 +1845,11 @@ enum class ComponentType(
     ),
   ),
   TERMINAL_BLOCK_2(
-    displayName = "Terminal Block",
-    chintModel = "CHINT NJX-25/2",
+    displayName = "Connector (2-Pin)",
+    chintModel = "Legrand / CHINT 2P",
     shortPrefix = "XT",
     category = ComponentCategory.OTHER,
-    description = "CHINT NJX-25 2-way DIN screw terminal block.",
+    description = "2-Pin electrical screw connector strip (top A1-A2 pass directly to bottom B1-B2).",
     widthDp = 56f,
     heightDp = 88f,
     terminals = listOf(
@@ -1832,11 +1860,11 @@ enum class ComponentType(
     ),
   ),
   TERMINAL_BLOCK_3(
-    displayName = "Terminal Block (3W)",
-    chintModel = "CHINT NJX-25/3",
+    displayName = "Connector (3-Pin)",
+    chintModel = "Legrand / CHINT 3P",
     shortPrefix = "XT",
     category = ComponentCategory.OTHER,
-    description = "CHINT NJX-25 3-way screw terminal strip.",
+    description = "3-Pin electrical screw connector strip (1, 2, 3 pass-through poles).",
     widthDp = 104f,
     heightDp = 64f,
     terminals = listOf(
@@ -1849,11 +1877,11 @@ enum class ComponentType(
     ),
   ),
   TERMINAL_BLOCK_4(
-    displayName = "Terminal Block (4W)",
-    chintModel = "CHINT NJX-25/4",
+    displayName = "Connector (4-Pin)",
+    chintModel = "Legrand / CHINT 4P",
     shortPrefix = "XT",
     category = ComponentCategory.OTHER,
-    description = "CHINT NJX-25 4-way screw terminal strip.",
+    description = "4-Pin electrical screw connector strip (1..4 pass-through poles).",
     widthDp = 56f,
     heightDp = 120f,
     terminals = listOf(
@@ -1868,11 +1896,11 @@ enum class ComponentType(
     ),
   ),
   TERMINAL_BLOCK_6(
-    displayName = "Terminal Block (6W)",
-    chintModel = "CHINT NJX-25/6",
+    displayName = "Connector (6-Pin)",
+    chintModel = "Legrand / CHINT 6P",
     shortPrefix = "XT",
     category = ComponentCategory.OTHER,
-    description = "CHINT NJX-25 6-way horizontal screw terminal strip.",
+    description = "6-Pin horizontal screw connector strip (1..6 pass-through poles).",
     widthDp = 136f,
     heightDp = 56f,
     terminals = listOf(
@@ -1889,6 +1917,22 @@ enum class ComponentType(
       TerminalSpec("A6", "6", 0.90f, 0.24f, TerminalTone.COMMON),
       TerminalSpec("B6", "6", 0.90f, 0.76f, TerminalTone.COMMON),
     ),
+  ),
+  TERMINAL_BLOCK_12(
+    displayName = "Connector (12-Pin)",
+    chintModel = "Legrand / WAGO 12P",
+    shortPrefix = "XT",
+    category = ComponentCategory.OTHER,
+    description = "12-Pin heavy-duty polyamide screw connector strip (1..12 pass-through poles).",
+    widthDp = 256f,
+    heightDp = 64f,
+    terminals = (1..12).flatMap { pin ->
+      val rx = 0.06f + ((pin - 1) / 11f) * 0.88f
+      listOf(
+        TerminalSpec("A$pin", "$pin", rx, 0.24f, TerminalTone.COMMON),
+        TerminalSpec("B$pin", "$pin", rx, 0.76f, TerminalTone.COMMON),
+      )
+    },
   ),
 
   // ── 8. AI CUSTOM PHOTO COMPONENT PLACEHOLDER TYPE ─────────────────────────
