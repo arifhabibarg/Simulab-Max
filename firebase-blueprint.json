@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile synchronized via Google Email Sign-In.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "description": "User Google email address."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name for the signed-in user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "CircuitProject": {
+      "title": "CircuitProject",
+      "description": "Saved electrical wiring diagram with placed components and wire connections.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Circuit project name."
+        },
+        "phaseSystem": {
+          "type": "string",
+          "enum": ["THREE_PHASE_380V", "SINGLE_PHASE_220V"],
+          "description": "Power bus phase system configuration."
+        },
+        "components": {
+          "type": "array",
+          "description": "List of placed electrical component maps."
+        },
+        "wires": {
+          "type": "array",
+          "description": "List of wire connection maps."
+        },
+        "componentCount": {
+          "type": "integer",
+          "description": "Count of placed components."
+        },
+        "wireCount": {
+          "type": "integer",
+          "description": "Count of connected wires."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last sync (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "phaseSystem",
+        "components",
+        "wires",
+        "componentCount",
+        "wireCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile document isolated to the authenticated email owner."
+    },
+    "/users/{userId}/circuits/{circuitId}": {
+      "schema": { "$ref": "#/entities/CircuitProject" },
+      "description": "User's auto-synced electrical wiring projects."
+    }
+  }
+}

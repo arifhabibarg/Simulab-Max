@@ -1,0 +1,8 @@
+{
+  "name": "Simulab Pro",
+  "description": "Interactive electrical wiring and relay circuit simulator with 3-phase and single-phase components, live simulation, and custom wiring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

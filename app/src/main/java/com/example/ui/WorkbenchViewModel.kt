@@ -1,0 +1,1022 @@
+package com.example.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.AnalyzedComponentDraft
+import com.example.ai.ComponentPhotoAnalyzer
+import com.example.data.CircuitDocument
+import com.example.data.CircuitRepository
+import com.example.data.LocalCircuitEntity
+import com.example.data.LocalCircuitRepository
+import com.example.data.SampleCircuitTemplate
+import com.example.model.ComponentType
+import com.example.model.CustomComponentDef
+import com.example.model.CustomComponentRole
+import com.example.model.DEFAULT_WIRE_COLORS
+import com.example.model.PhaseSystem
+import com.example.model.PlacedComponent
+import com.example.model.SimulationSnapshot
+import com.example.model.Wire
+import com.example.model.WireColorOption
+import com.example.model.WirePoint
+import com.example.model.resolvedHeightDp
+import com.example.model.resolvedIsInteractive
+import com.example.model.resolvedIsMomentary
+import com.example.model.resolvedShortPrefix
+import com.example.model.resolvedWidthDp
+import com.example.model.snapToWorkbenchGrid
+import com.example.simulation.CircuitSimulator
+import com.example.ui.canvas.CustomComponentImageStore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+enum class ScreenRoute {
+  WORKBENCH,
+  PROJECTS,
+}
+
+sealed interface CloudCircuitsState {
+  data object SignedOut : CloudCircuitsState
+  data object Loading : CloudCircuitsState
+  data class Success(val circuits: List<CircuitDocument>) : CloudCircuitsState
+  data class Error(val message: String) : CloudCircuitsState
+}
+
+enum class SyncStatus {
+  LOCAL_ONLY,
+  IDLE,
+  SYNCING,
+  SYNCED,
+  ERROR,
+}
+
+sealed interface AiAnalyzerUiState {
+  data object Idle : AiAnalyzerUiState
+  data class Analyzing(val bitmap: Bitmap) : AiAnalyzerUiState
+  data class Preview(val bitmap: Bitmap, val draft: AnalyzedComponentDraft) : AiAnalyzerUiState
+  data class Error(val bitmap: Bitmap?, val message: String) : AiAnalyzerUiState
+}
+
+data class WorkbenchUiState(
+  val currentScreen: ScreenRoute = ScreenRoute.WORKBENCH,
+  val activeCircuitId: String? = null,
+  val activeLocalId: String? = null,
+  val circuitTitle: String = "Untitled Circuit",
+  val phaseSystem: PhaseSystem = PhaseSystem.THREE_PHASE_380V,
+  val components: List<PlacedComponent> = emptyList(),
+  val customComponents: Map<String, CustomComponentDef> = emptyMap(),
+  val wires: List<Wire> = emptyList(),
+  val selectedWireColor: WireColorOption = DEFAULT_WIRE_COLORS[5], // Red default
+  val customWireColors: List<WireColorOption> = emptyList(),
+  val showTutorialBanner: Boolean = true,
+  val isRunning: Boolean = false,
+  val simulation: SimulationSnapshot = SimulationSnapshot(),
+  val motorAngleDeg: Float = 0f,
+  val selectedComponentId: String? = null,
+  val selectedWireId: String? = null,
+  val canUndo: Boolean = false,
+  val canRedo: Boolean = false,
+  val autoSyncEnabled: Boolean = true,
+  val syncStatus: SyncStatus = SyncStatus.LOCAL_ONLY,
+  val statusMessage: String? = null,
+)
+
+class WorkbenchViewModel(
+  private val cloudRepository: CircuitRepository,
+  private val localRepository: LocalCircuitRepository,
+  private val currentUserId: String?, // null when user chooses to use app without email sync
+  val userEmail: String?,
+  val displayName: String?,
+) : ViewModel() {
+
+  private data class CircuitSnapshot(
+    val phaseSystem: PhaseSystem,
+    val components: List<PlacedComponent>,
+    val wires: List<Wire>,
+  )
+
+  private val simulator = CircuitSimulator()
+  private val photoAnalyzer = ComponentPhotoAnalyzer()
+  private var simJob: Job? = null
+  private var autoSaveJob: Job? = null
+  private val undoStack = ArrayDeque<CircuitSnapshot>()
+  private val redoStack = ArrayDeque<CircuitSnapshot>()
+  private var compDragStartSnapshot: CircuitSnapshot? = null
+  private var wireDragStartSnapshot: CircuitSnapshot? = null
+
+  private val isSignedIn: Boolean = !currentUserId.isNullOrBlank()
+
+  private val _uiState = MutableStateFlow(
+    WorkbenchUiState(
+      syncStatus = if (isSignedIn) SyncStatus.IDLE else SyncStatus.LOCAL_ONLY,
+    ),
+  )
+  val uiState: StateFlow<WorkbenchUiState> = _uiState.asStateFlow()
+
+  private val _aiState = MutableStateFlow<AiAnalyzerUiState>(AiAnalyzerUiState.Idle)
+  val aiState: StateFlow<AiAnalyzerUiState> = _aiState.asStateFlow()
+
+  private fun WorkbenchUiState.toSnapshot(): CircuitSnapshot = CircuitSnapshot(
+    phaseSystem = phaseSystem,
+    components = components,
+    wires = wires,
+  )
+
+  private fun pushUndoSnapshot(snapshot: CircuitSnapshot) {
+    if (undoStack.lastOrNull() == snapshot) return
+    undoStack.addLast(snapshot)
+    while (undoStack.size > MAX_HISTORY_STEPS) {
+      undoStack.removeFirst()
+    }
+    redoStack.clear()
+  }
+
+  private fun clearHistory() {
+    undoStack.clear()
+    redoStack.clear()
+    compDragStartSnapshot = null
+    wireDragStartSnapshot = null
+  }
+
+  val localCircuitsState: StateFlow<List<LocalCircuitEntity>> = localRepository.localCircuits
+    .stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000L),
+      initialValue = emptyList(),
+    )
+
+  // Strictly gate Firestore observation behind authenticated non-blank UID
+  val cloudCircuitsState: StateFlow<CloudCircuitsState> = if (currentUserId.isNullOrBlank()) {
+    flowOf<CloudCircuitsState>(CloudCircuitsState.SignedOut)
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = CloudCircuitsState.SignedOut,
+      )
+  } else {
+    cloudRepository.observeCircuits(currentUserId)
+      .map<List<CircuitDocument>, CloudCircuitsState> { CloudCircuitsState.Success(it) }
+      .catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+          .filterIsInstance<FirebaseFirestoreException>()
+          .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing cloud circuits", rootError)
+        emit(CloudCircuitsState.Error(rootError.message ?: "Failed to sync circuits"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = CloudCircuitsState.Loading,
+      )
+  }
+
+  init {
+    localRepository.customComponents?.let { flow ->
+      viewModelScope.launch {
+        flow.collect { list ->
+          _uiState.update { st -> st.copy(customComponents = list.associateBy { it.id }) }
+        }
+      }
+    }
+    if (!currentUserId.isNullOrBlank()) {
+      viewModelScope.launch {
+        cloudRepository.ensureUserProfile(
+          userId = currentUserId,
+          email = userEmail ?: "user@simulub.app",
+          displayName = displayName ?: "User",
+        )
+        syncUnsyncedLocalCircuits(currentUserId)
+      }
+    }
+  }
+
+  private suspend fun syncUnsyncedLocalCircuits(uid: String) {
+    val unsynced = localRepository.getUnsyncedCircuits()
+    if (unsynced.isEmpty()) return
+    _uiState.update { it.copy(syncStatus = SyncStatus.SYNCING) }
+    var anyFailure = false
+    for (local in unsynced) {
+      val result = cloudRepository.saveCircuit(
+        userId = uid,
+        circuitId = null,
+        title = local.title,
+        phaseSystem = local.toPhaseSystem(),
+        components = local.toPlacedComponents(),
+        wires = local.toWires(),
+      )
+      result.onSuccess { cloudId ->
+        localRepository.linkCloudId(local.id, cloudId)
+      }.onFailure {
+        anyFailure = true
+      }
+    }
+    _uiState.update {
+      it.copy(syncStatus = if (anyFailure) SyncStatus.ERROR else SyncStatus.SYNCED)
+    }
+  }
+
+  fun navigateTo(screen: ScreenRoute) {
+    if (screen == ScreenRoute.PROJECTS) {
+      if (_uiState.value.isRunning) {
+        stopSimulation()
+      }
+      val st = _uiState.value
+      if (st.components.isNotEmpty() || st.wires.isNotEmpty()) {
+        autoSaveJob?.cancel()
+        viewModelScope.launch {
+          performSave(titleOverride = null, showToast = false)
+        }
+      }
+    }
+    _uiState.update { it.copy(currentScreen = screen) }
+  }
+
+  fun dismissTutorialBanner() {
+    _uiState.update { it.copy(showTutorialBanner = false) }
+  }
+
+  fun togglePhaseSystem() {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      val next = if (state.phaseSystem == PhaseSystem.THREE_PHASE_380V) {
+        PhaseSystem.SINGLE_PHASE_220V
+      } else {
+        PhaseSystem.THREE_PHASE_380V
+      }
+      state.copy(
+        phaseSystem = next,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun selectWireColor(option: WireColorOption) {
+    _uiState.update { it.copy(selectedWireColor = option) }
+  }
+
+  fun addCustomWireColor(colorHex: Long) {
+    val option = WireColorOption(
+      id = "custom_${colorHex.toString(16)}",
+      name = "Custom",
+      colorHex = colorHex,
+      isPeStripe = false,
+    )
+    _uiState.update {
+      it.copy(
+        customWireColors = (it.customWireColors + option).distinctBy { c -> c.colorHex }.takeLast(4),
+        selectedWireColor = option,
+      )
+    }
+  }
+
+  fun addComponent(type: ComponentType) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      val count = state.components.count { it.resolvedShortPrefix(state.customComponents) == type.shortPrefix } + 1
+      val (startX, startY) = findFreeGridSlot(
+        targetW = type.widthDp,
+        targetH = type.heightDp,
+        existing = state.components,
+        customDefs = state.customComponents,
+      )
+      val defaultOn = type.name.startsWith("MCB_") ||
+        type.name.startsWith("RCD_") ||
+        type.name.startsWith("FUSE_") ||
+        type == ComponentType.CHINT_RCBO_1PN ||
+        type == ComponentType.MCCB ||
+        type == ComponentType.MPCB ||
+        type.name.startsWith("DISCONNECTOR")
+      val newComp = PlacedComponent(
+        id = "c_${UUID.randomUUID().toString().take(8)}",
+        type = type,
+        x = startX,
+        y = startY,
+        label = "${type.shortPrefix}$count",
+        isOn = defaultOn,
+      )
+      state.copy(
+        components = state.components + newComp,
+        selectedComponentId = newComp.id,
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun addCustomComponent(def: CustomComponentDef) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      val count = state.components.count { it.resolvedShortPrefix(state.customComponents) == def.shortPrefix } + 1
+      val (startX, startY) = findFreeGridSlot(
+        targetW = def.widthDp,
+        targetH = def.heightDp,
+        existing = state.components,
+        customDefs = state.customComponents + (def.id to def),
+      )
+      val defaultOn = def.role == CustomComponentRole.BREAKER
+      val newComp = PlacedComponent(
+        id = "c_${UUID.randomUUID().toString().take(8)}",
+        type = ComponentType.CUSTOM_PHOTO,
+        x = startX,
+        y = startY,
+        label = "${def.shortPrefix}$count",
+        isOn = defaultOn,
+        timerSeconds = def.timerSecondsDefault,
+        customDefId = def.id,
+      )
+      state.copy(
+        components = state.components + newComp,
+        customComponents = state.customComponents + (def.id to def),
+        selectedComponentId = newComp.id,
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun analyzeComponentPhoto(bitmap: Bitmap, hint: String) {
+    val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
+    _aiState.value = AiAnalyzerUiState.Analyzing(scaled)
+    viewModelScope.launch {
+      val result = photoAnalyzer.analyzePhoto(scaled, hint)
+      result.onSuccess { draft ->
+        _aiState.value = AiAnalyzerUiState.Preview(scaled, draft)
+      }.onFailure { err ->
+        _aiState.value = AiAnalyzerUiState.Error(
+          bitmap = scaled,
+          message = err.localizedMessage ?: "Failed to analyze component photo.",
+        )
+      }
+    }
+  }
+
+  fun saveAndPlaceCustomComponent(
+    context: Context,
+    bitmap: Bitmap,
+    draft: AnalyzedComponentDraft,
+  ) {
+    viewModelScope.launch {
+      val defId = "custom_${UUID.randomUUID().toString().take(8)}"
+      val imagePath = CustomComponentImageStore.saveComponentBitmap(context, defId, bitmap)
+      val ratio = (bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)).coerceIn(0.55f, 1.85f)
+      val baseWidthDp = when {
+        draft.terminals.size >= 10 -> 150f
+        draft.terminals.size >= 6 -> 125f
+        else -> 100f
+      }
+      val rawHeightDp = (baseWidthDp * ratio).coerceIn(85f, 200f)
+      val snapW = snapToWorkbenchGrid(baseWidthDp).coerceAtLeast(100f)
+      val snapH = snapToWorkbenchGrid(rawHeightDp).coerceAtLeast(75f)
+      val def = CustomComponentDef(
+        id = defId,
+        displayName = draft.displayName,
+        modelLabel = draft.modelLabel,
+        shortPrefix = draft.shortPrefix,
+        role = draft.role,
+        description = draft.description,
+        widthDp = snapW,
+        heightDp = snapH,
+        imagePath = imagePath,
+        terminals = draft.terminals,
+        coilPinA = draft.coilPinA,
+        coilPinB = draft.coilPinB,
+        idleLinks = draft.idleLinks,
+        activeLinks = draft.activeLinks,
+        timerSecondsDefault = draft.timerSecondsDefault,
+      )
+      localRepository.saveCustomComponent(def)
+      addCustomComponent(def)
+      _aiState.value = AiAnalyzerUiState.Idle
+      _uiState.update {
+        it.copy(statusMessage = "${def.displayName} (${def.terminals.size} pins) added")
+      }
+    }
+  }
+
+  fun deleteCustomComponentDef(defId: String) {
+    viewModelScope.launch {
+      val existing = _uiState.value.customComponents[defId]
+      localRepository.deleteCustomComponent(defId)
+      if (existing != null) {
+        CustomComponentImageStore.deleteComponentImage(existing.imagePath)
+      }
+      _uiState.update { st ->
+        val removedCompIds = st.components.filter { it.customDefId == defId }.map { it.id }.toSet()
+        st.copy(
+          components = st.components.filterNot { it.customDefId == defId },
+          wires = st.wires.filterNot { it.fromComponentId in removedCompIds || it.toComponentId in removedCompIds },
+          customComponents = st.customComponents - defId,
+        )
+      }
+    }
+  }
+
+  fun resetAiAnalyzer() {
+    _aiState.value = AiAnalyzerUiState.Idle
+  }
+
+  private fun findFreeGridSlot(
+    targetW: Float,
+    targetH: Float,
+    existing: List<PlacedComponent>,
+    customDefs: Map<String, CustomComponentDef>,
+  ): Pair<Float, Float> {
+    val colXs = listOf(25f, 175f, 325f)
+    for (row in 0..15) {
+      val candY = 100f + row * 175f
+      for (candX in colXs) {
+        val overlaps = existing.any { c ->
+          val w = c.resolvedWidthDp(customDefs)
+          val h = c.resolvedHeightDp(customDefs)
+          val cw = if (c.rotation % 180 == 0) w else h
+          val ch = if (c.rotation % 180 == 0) h else w
+          candX < c.x + cw + 12f && candX + targetW + 12f > c.x &&
+            candY < c.y + ch + 24f && candY + targetH + 24f > c.y
+        }
+        if (!overlaps) return candX to candY
+      }
+    }
+    return 25f to 100f
+  }
+
+  fun moveComponent(componentId: String, dxDp: Float, dyDp: Float) {
+    _uiState.update { state ->
+      if (compDragStartSnapshot == null) {
+        compDragStartSnapshot = state.toSnapshot()
+      }
+      val updated = state.components.map { c ->
+        if (c.id == componentId) {
+          c.copy(
+            x = (c.x + dxDp).coerceIn(-1000f, 2400f),
+            y = (c.y + dyDp).coerceIn(70f, 2400f),
+          )
+        } else c
+      }
+      state.copy(components = updated)
+    }
+  }
+
+  fun onComponentDragEnd() {
+    _uiState.update { state ->
+      val snapped = state.components.map { c ->
+        c.copy(
+          x = snapToWorkbenchGrid(c.x).coerceIn(-1000f, 2400f),
+          y = snapToWorkbenchGrid(c.y).coerceIn(75f, 2400f),
+        )
+      }
+      val startSnap = compDragStartSnapshot
+      compDragStartSnapshot = null
+      if (startSnap != null && startSnap.components != snapped) {
+        pushUndoSnapshot(startSnap)
+      }
+      state.copy(
+        components = snapped,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun selectComponent(componentId: String?) {
+    _uiState.update { it.copy(selectedComponentId = componentId, selectedWireId = null) }
+  }
+
+  fun selectWire(wireId: String?) {
+    _uiState.update { it.copy(selectedWireId = wireId, selectedComponentId = null) }
+  }
+
+  fun rotateComponent(componentId: String) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      state.copy(
+        components = state.components.map {
+          if (it.id == componentId) {
+            it.copy(
+              x = snapToWorkbenchGrid(it.x).coerceIn(-1000f, 2400f),
+              y = snapToWorkbenchGrid(it.y).coerceIn(75f, 2400f),
+              rotation = (it.rotation + 90) % 360,
+            )
+          } else it
+        },
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun updateComponentMeta(componentId: String, label: String, timerSeconds: Float) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      state.copy(
+        components = state.components.map {
+          if (it.id == componentId) {
+            val fallbackPrefix = it.resolvedShortPrefix(state.customComponents)
+            it.copy(
+              label = label.trim().ifBlank { fallbackPrefix }.take(16),
+              timerSeconds = timerSeconds.coerceIn(0.5f, 60f),
+            )
+          } else it
+        },
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun deleteComponent(componentId: String) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      state.copy(
+        components = state.components.filterNot { it.id == componentId },
+        wires = state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId },
+        selectedComponentId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun addWire(
+    fromCompId: String,
+    fromTermId: String,
+    toCompId: String,
+    toTermId: String,
+    waypoints: List<WirePoint> = emptyList(),
+  ) {
+    if (fromCompId == toCompId && fromTermId == toTermId) return
+    _uiState.update { state ->
+      val duplicate = state.wires.any {
+        (it.fromComponentId == fromCompId && it.fromTerminalId == fromTermId &&
+          it.toComponentId == toCompId && it.toTerminalId == toTermId) ||
+          (it.fromComponentId == toCompId && it.fromTerminalId == toTermId &&
+            it.toComponentId == fromCompId && it.toTerminalId == fromTermId)
+      }
+      if (duplicate) return@update state
+      pushUndoSnapshot(state.toSnapshot())
+      val wire = Wire(
+        id = "w_${UUID.randomUUID().toString().take(8)}",
+        fromComponentId = fromCompId,
+        fromTerminalId = fromTermId,
+        toComponentId = toCompId,
+        toTerminalId = toTermId,
+        colorHex = state.selectedWireColor.colorHex,
+        isPeStripe = state.selectedWireColor.isPeStripe,
+        waypoints = waypoints,
+      )
+      state.copy(
+        wires = state.wires + wire,
+        selectedWireId = null,
+        selectedComponentId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun updateWireWaypoints(
+    wireId: String,
+    waypoints: List<WirePoint>,
+    commitToSave: Boolean = false,
+  ) {
+    _uiState.update { state ->
+      if (wireDragStartSnapshot == null) {
+        wireDragStartSnapshot = state.toSnapshot()
+      }
+      val nextWires = state.wires.map { w ->
+        if (w.id == wireId) w.copy(waypoints = waypoints) else w
+      }
+      if (commitToSave) {
+        val startSnap = wireDragStartSnapshot
+        wireDragStartSnapshot = null
+        if (startSnap != null && startSnap.wires != nextWires) {
+          pushUndoSnapshot(startSnap)
+        }
+      }
+      state.copy(
+        wires = nextWires,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    if (commitToSave) {
+      scheduleAutoSave()
+    }
+  }
+
+  fun autoArrangeWire(wireId: String) {
+    _uiState.update { state ->
+      val target = state.wires.firstOrNull { it.id == wireId }
+      if (target != null && target.waypoints.isNotEmpty()) {
+        pushUndoSnapshot(state.toSnapshot())
+      }
+      state.copy(
+        wires = state.wires.map { w ->
+          if (w.id == wireId) w.copy(waypoints = emptyList()) else w
+        },
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun autoArrangeAllWires() {
+    _uiState.update { state ->
+      val snappedComps = state.components.map { c ->
+        c.copy(
+          x = snapToWorkbenchGrid(c.x).coerceIn(-1000f, 2400f),
+          y = snapToWorkbenchGrid(c.y).coerceIn(75f, 2400f),
+        )
+      }
+      val changed = snappedComps != state.components || state.wires.any { it.waypoints.isNotEmpty() }
+      if (changed) {
+        pushUndoSnapshot(state.toSnapshot())
+      }
+      state.copy(
+        components = snappedComps,
+        wires = state.wires.map { it.copy(waypoints = emptyList()) },
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        statusMessage = "Components & wires aligned to grid",
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun deleteWire(wireId: String) {
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      state.copy(
+        wires = state.wires.filterNot { it.id == wireId },
+        selectedWireId = if (state.selectedWireId == wireId) null else state.selectedWireId,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun recolorWire(wireId: String) {
+    val activeColor = _uiState.value.selectedWireColor
+    _uiState.update { state ->
+      pushUndoSnapshot(state.toSnapshot())
+      state.copy(
+        wires = state.wires.map {
+          if (it.id == wireId) it.copy(colorHex = activeColor.colorHex, isPeStripe = activeColor.isPeStripe)
+          else it
+        },
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun undo() {
+    if (undoStack.isEmpty()) return
+    if (_uiState.value.isRunning) stopSimulation()
+    _uiState.update { state ->
+      val prev = undoStack.removeLast()
+      redoStack.addLast(state.toSnapshot())
+      compDragStartSnapshot = null
+      wireDragStartSnapshot = null
+      state.copy(
+        phaseSystem = prev.phaseSystem,
+        components = prev.components,
+        wires = prev.wires,
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun redo() {
+    if (redoStack.isEmpty()) return
+    if (_uiState.value.isRunning) stopSimulation()
+    _uiState.update { state ->
+      val next = redoStack.removeLast()
+      undoStack.addLast(state.toSnapshot())
+      compDragStartSnapshot = null
+      wireDragStartSnapshot = null
+      state.copy(
+        phaseSystem = next.phaseSystem,
+        components = next.components,
+        wires = next.wires,
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun toggleRunSimulation() {
+    if (_uiState.value.isRunning) {
+      stopSimulation()
+    } else {
+      startSimulation()
+    }
+  }
+
+  private fun startSimulation() {
+    simulator.reset()
+    _uiState.update { it.copy(isRunning = true, selectedComponentId = null, selectedWireId = null) }
+    simJob?.cancel()
+    simJob = viewModelScope.launch {
+      val dt = 0.06f
+      while (isActive) {
+        val st = _uiState.value
+        val snap = simulator.step(st.components, st.wires, st.phaseSystem, dt, st.customComponents)
+        val hasSpinning = snap.motorStates.values.any { it != 0 }
+        val deltaAngle = if (hasSpinning) 18f else 0f
+        _uiState.update { cur ->
+          cur.copy(
+            simulation = snap,
+            motorAngleDeg = (cur.motorAngleDeg + deltaAngle) % 360f,
+          )
+        }
+        delay(60L)
+      }
+    }
+  }
+
+  private fun stopSimulation() {
+    simJob?.cancel()
+    simJob = null
+    simulator.reset()
+    _uiState.update { state ->
+      state.copy(
+        isRunning = false,
+        simulation = SimulationSnapshot(),
+        components = state.components.map { it.copy(isPressed = false) },
+      )
+    }
+  }
+
+  fun interactWithComponent(componentId: String) {
+    simulator.clearTrip(componentId)
+    _uiState.update { state ->
+      state.copy(
+        components = state.components.map { c ->
+          if (c.id != componentId) c
+          else when {
+            c.type == ComponentType.FWD_REV_SWITCH || c.type == ComponentType.PUSHBUTTON_STATION_3 ->
+              c.copy(selectorPosition = (c.selectorPosition + 1) % 3)
+            c.resolvedIsMomentary(state.customComponents) -> c.copy(isOn = !c.isOn)
+            c.resolvedIsInteractive(state.customComponents) -> c.copy(isOn = !c.isOn)
+            else -> c
+          }
+        },
+      )
+    }
+  }
+
+  fun setMomentaryPressed(componentId: String, pressed: Boolean) {
+    _uiState.update { state ->
+      state.copy(
+        components = state.components.map {
+          if (it.id == componentId && it.resolvedIsMomentary(state.customComponents)) it.copy(isPressed = pressed) else it
+        },
+      )
+    }
+  }
+
+  fun resetAllTrips() {
+    _uiState.value.simulation.trippedComponents.forEach { simulator.clearTrip(it) }
+  }
+
+  fun loadTemplate(template: SampleCircuitTemplate) {
+    stopSimulation()
+    clearHistory()
+    _uiState.update {
+      it.copy(
+        currentScreen = ScreenRoute.WORKBENCH,
+        activeCircuitId = null,
+        activeLocalId = null,
+        circuitTitle = template.title,
+        phaseSystem = template.phaseSystem,
+        components = template.components,
+        wires = template.wires,
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = false,
+        canRedo = false,
+        syncStatus = if (isSignedIn) SyncStatus.IDLE else SyncStatus.LOCAL_ONLY,
+      )
+    }
+  }
+
+  fun openCloudCircuit(doc: CircuitDocument) {
+    stopSimulation()
+    clearHistory()
+    _uiState.update {
+      it.copy(
+        currentScreen = ScreenRoute.WORKBENCH,
+        activeCircuitId = doc.id,
+        activeLocalId = null,
+        circuitTitle = doc.title.ifBlank { "Untitled Circuit" },
+        phaseSystem = doc.toPhaseSystem(),
+        components = doc.toPlacedComponents(),
+        wires = doc.toWires(),
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = false,
+        canRedo = false,
+        syncStatus = SyncStatus.SYNCED,
+      )
+    }
+  }
+
+  fun openLocalCircuit(entity: LocalCircuitEntity) {
+    stopSimulation()
+    clearHistory()
+    _uiState.update {
+      it.copy(
+        currentScreen = ScreenRoute.WORKBENCH,
+        activeCircuitId = entity.cloudCircuitId,
+        activeLocalId = entity.id,
+        circuitTitle = entity.title.ifBlank { "Untitled Circuit" },
+        phaseSystem = entity.toPhaseSystem(),
+        components = entity.toPlacedComponents(),
+        wires = entity.toWires(),
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = false,
+        canRedo = false,
+        syncStatus = when {
+          !isSignedIn -> SyncStatus.LOCAL_ONLY
+          entity.cloudCircuitId != null -> SyncStatus.SYNCED
+          else -> SyncStatus.IDLE
+        },
+      )
+    }
+  }
+
+  fun clearCanvas() {
+    stopSimulation()
+    _uiState.update { state ->
+      if (state.components.isNotEmpty() || state.wires.isNotEmpty()) {
+        pushUndoSnapshot(state.toSnapshot())
+      }
+      state.copy(
+        components = emptyList(),
+        wires = emptyList(),
+        selectedComponentId = null,
+        selectedWireId = null,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+        statusMessage = "Canvas cleared — tap Undo to restore",
+      )
+    }
+    scheduleAutoSave()
+  }
+
+  fun toggleAutoSync(enabled: Boolean) {
+    _uiState.update { it.copy(autoSyncEnabled = enabled) }
+    if (enabled) scheduleAutoSave()
+  }
+
+  private fun scheduleAutoSave() {
+    val state = _uiState.value
+    if (state.activeCircuitId == null && state.activeLocalId == null &&
+      state.components.isEmpty() && state.wires.isEmpty()
+    ) return
+
+    autoSaveJob?.cancel()
+    autoSaveJob = viewModelScope.launch {
+      delay(1600L)
+      performSave(titleOverride = null, showToast = false)
+    }
+  }
+
+  fun saveCircuitNow(title: String) {
+    autoSaveJob?.cancel()
+    viewModelScope.launch {
+      performSave(titleOverride = title, showToast = true)
+    }
+  }
+
+  private suspend fun performSave(titleOverride: String?, showToast: Boolean) {
+    val st = _uiState.value
+    val finalTitle = (titleOverride ?: st.circuitTitle).trim().ifBlank { "Untitled Circuit" }
+
+    // Always save locally to Room so offline/non-signed-in users never lose work
+    val localId = st.activeLocalId ?: "local_${UUID.randomUUID().toString().take(8)}"
+    localRepository.saveLocalCircuit(
+      id = localId,
+      title = finalTitle,
+      phaseSystem = st.phaseSystem,
+      components = st.components,
+      wires = st.wires,
+      cloudCircuitId = st.activeCircuitId,
+    )
+    _uiState.update { it.copy(circuitTitle = finalTitle, activeLocalId = localId) }
+
+    // If user is signed in with Email AND auto-sync (or explicit save) is active, sync to Firestore too
+    if (!currentUserId.isNullOrBlank() && (st.autoSyncEnabled || showToast)) {
+      _uiState.update { it.copy(syncStatus = SyncStatus.SYNCING) }
+      val result = cloudRepository.saveCircuit(
+        userId = currentUserId,
+        circuitId = st.activeCircuitId,
+        title = finalTitle,
+        phaseSystem = st.phaseSystem,
+        components = st.components,
+        wires = st.wires,
+      )
+      result.onSuccess { newId ->
+        localRepository.linkCloudId(localId, newId)
+        _uiState.update {
+          it.copy(
+            activeCircuitId = newId,
+            syncStatus = SyncStatus.SYNCED,
+            statusMessage = if (showToast) "Saved & synced to $userEmail" else null,
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            syncStatus = SyncStatus.ERROR,
+            statusMessage = if (showToast) "Saved locally (cloud error: ${err.localizedMessage})" else null,
+          )
+        }
+      }
+    } else {
+      _uiState.update {
+        it.copy(
+          syncStatus = if (isSignedIn) SyncStatus.IDLE else SyncStatus.LOCAL_ONLY,
+          statusMessage = if (showToast) "Saved locally on device" else null,
+        )
+      }
+    }
+  }
+
+  fun deleteCloudCircuit(circuitId: String) {
+    val uid = currentUserId ?: return
+    viewModelScope.launch {
+      cloudRepository.deleteCircuit(uid, circuitId).onSuccess {
+        if (_uiState.value.activeCircuitId == circuitId) {
+          _uiState.update { it.copy(activeCircuitId = null, syncStatus = SyncStatus.IDLE) }
+        }
+      }
+    }
+  }
+
+  fun deleteLocalCircuit(localId: String) {
+    viewModelScope.launch {
+      localRepository.deleteLocalCircuit(localId)
+      if (_uiState.value.activeLocalId == localId) {
+        _uiState.update { it.copy(activeLocalId = null) }
+      }
+    }
+  }
+
+  fun consumeStatusMessage() {
+    _uiState.update { it.copy(statusMessage = null) }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    simJob?.cancel()
+    autoSaveJob?.cancel()
+  }
+
+  private companion object {
+    const val TAG = "WorkbenchVM"
+    const val MAX_HISTORY_STEPS = 50
+  }
+}
