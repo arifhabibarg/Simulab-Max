@@ -42,6 +42,37 @@ jobs:
           if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
+          if [ ! -f app/google-services.json ]; then
+            printf '%s\n' \
+              '{' \
+              '  "project_info": {' \
+              '    "project_number": "000000000000",' \
+              '    "project_id": "ci-placeholder-project"' \
+              '  },' \
+              '  "client": [' \
+              '    {' \
+              '      "client_info": {' \
+              '        "mobilesdk_app_id": "1:000000000000:android:0000000000000000",' \
+              '        "android_client_info": {' \
+              '          "package_name": "com.aistudio.applet.sankrr"' \
+              '        }' \
+              '      },' \
+              '      "oauth_client": [' \
+              '        {' \
+              '          "client_id": "000000000000-ci-placeholder.apps.googleusercontent.com",' \
+              '          "client_type": 3' \
+              '        }' \
+              '      ],' \
+              '      "api_key": [' \
+              '        {' \
+              '          "current_key": "ci-placeholder-api-key"' \
+              '        }' \
+              '      ]' \
+              '    }' \
+              '  ],' \
+              '  "configuration_version": "1"' \
+              '}' > app/google-services.json
+          fi
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
