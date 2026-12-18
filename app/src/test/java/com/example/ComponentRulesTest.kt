@@ -2,6 +2,7 @@ package com.example
 
 import com.example.ai.ComponentPhotoAnalyzer
 import com.example.model.ComponentType
+import com.example.model.CustomComponentDef
 import com.example.model.CustomComponentRole
 import com.example.model.CustomLinkPair
 import com.example.model.POWER_BUS_ID
@@ -264,8 +265,155 @@ class ComponentRulesTest {
     assertFalse("Timer 15-18 must still be open before 1.0s elapses", "hl1" in s1.energizedComponents)
 
     val s2 = sim.step(listOf(vm, timer, lamp), wires, PhaseSystem.SINGLE_PHASE_220V, 0.6f)
-    val s3 = sim.step(listOf(vm, timer, lamp), wires, PhaseSystem.SINGLE_PHASE_220V, 0.05f)
-    assertTrue("Timer 15-18 must close after 1.0s delay", "kt1" in s2.timerTriggered && "hl1" in s3.energizedComponents)
+    assertTrue("Timer 15-18 must close on exact completion tick", "kt1" in s2.timerTriggered && "hl1" in s2.energizedComponents)
+  }
+
+  @Test
+  fun offDelayTwinStarDeltaAh33AndTimeSwitchWorkAccurately() {
+    // 1. OFF-Delay Timer: turns ON immediately, holds for 1.0s after coil opens, then shuts off on exact expiry tick
+    val offSim = CircuitSimulator()
+    val swOff = PlacedComponent("s1", ComponentType.ONE_WAY_SWITCH, x = 0f, y = 0f, isOn = true)
+    val toff = PlacedComponent("kt_off", ComponentType.OFF_DELAY_TIMER, x = 100f, y = 0f, timerSeconds = 1.0f)
+    val lampOff = PlacedComponent("hl_off", ComponentType.PILOT_LIGHT_GREEN, x = 200f, y = 0f)
+    val offWires = listOf(
+      busWire("w1", "L1", "s1", "L"),
+      wire("w2", "s1", "L1", "kt_off", "A1"),
+      busWire("w3", "N", "kt_off", "A2"),
+      busWire("w4", "L1", "kt_off", "15"),
+      wire("w5", "kt_off", "18", "hl_off", "X1"),
+      busWire("w6", "N", "hl_off", "X2"),
+    )
+    val off1 = offSim.step(listOf(swOff, toff, lampOff), offWires, PhaseSystem.SINGLE_PHASE_220V, 0.05f)
+    assertTrue("OFF-delay must energize output on tick 1", "kt_off" in off1.timerTriggered && "hl_off" in off1.energizedComponents)
+
+    val swOffOpened = swOff.copy(isOn = false)
+    val off2 = offSim.step(listOf(swOffOpened, toff, lampOff), offWires, PhaseSystem.SINGLE_PHASE_220V, 0.5f)
+    assertTrue("OFF-delay must hold output during delay", "kt_off" in off2.timerTriggered && "hl_off" in off2.energizedComponents)
+
+    val off3 = offSim.step(listOf(swOffOpened, toff, lampOff), offWires, PhaseSystem.SINGLE_PHASE_220V, 0.6f)
+    assertFalse("OFF-delay must open 15-18 immediately on expiry", "hl_off" in off3.energizedComponents)
+
+    // 2. Twin Timer Relay: starts with 15-18 ON, then alternates to 15-16
+    val twinSim = CircuitSimulator()
+    val twin = PlacedComponent("kt_twin", ComponentType.TWIN_TIMER_RELAY, x = 0f, y = 0f, timerSeconds = 1.0f)
+    val lOn = PlacedComponent("hl_on", ComponentType.PILOT_LIGHT_GREEN, x = 100f, y = 0f)
+    val lNc = PlacedComponent("hl_nc", ComponentType.PILOT_LIGHT_RED, x = 200f, y = 0f)
+    val twinWires = listOf(
+      busWire("t1", "L1", "kt_twin", "A1"),
+      busWire("t2", "N", "kt_twin", "A2"),
+      busWire("t3", "L1", "kt_twin", "15"),
+      wire("t4", "kt_twin", "18", "hl_on", "X1"),
+      busWire("t5", "N", "hl_on", "X2"),
+      wire("t6", "kt_twin", "16", "hl_nc", "X1"),
+      busWire("t7", "N", "hl_nc", "X2"),
+    )
+    val tw1 = twinSim.step(listOf(twin, lOn, lNc), twinWires, PhaseSystem.SINGLE_PHASE_220V, 0.2f)
+    assertTrue("Twin timer starts with 15-18 active", "hl_on" in tw1.energizedComponents && "hl_nc" !in tw1.energizedComponents)
+    val tw2 = twinSim.step(listOf(twin, lOn, lNc), twinWires, PhaseSystem.SINGLE_PHASE_220V, 0.9f)
+    assertTrue("Twin timer alternates to 15-16", "hl_nc" in tw2.energizedComponents && "hl_on" !in tw2.energizedComponents)
+
+    // 3. AH3-3 Timer: pin 1-3 closes instantaneously; pin 8-6 closes after 1.0s delay
+    val ahSim = CircuitSimulator()
+    val ah = PlacedComponent("kt_ah", ComponentType.TIMER_AH3_3, x = 0f, y = 0f, timerSeconds = 1.0f)
+    val lInst = PlacedComponent("hl_inst", ComponentType.PILOT_LIGHT_YELLOW, x = 100f, y = 0f)
+    val lTimed = PlacedComponent("hl_timed", ComponentType.PILOT_LIGHT_GREEN, x = 200f, y = 0f)
+    val ahWires = listOf(
+      busWire("a1", "L1", "kt_ah", "2"),
+      busWire("a2", "N", "kt_ah", "7"),
+      busWire("a3", "L1", "kt_ah", "1"),
+      wire("a4", "kt_ah", "3", "hl_inst", "X1"),
+      busWire("a5", "N", "hl_inst", "X2"),
+      busWire("a6", "L1", "kt_ah", "8"),
+      wire("a7", "kt_ah", "6", "hl_timed", "X1"),
+      busWire("a8", "N", "hl_timed", "X2"),
+    )
+    val ah1 = ahSim.step(listOf(ah, lInst, lTimed), ahWires, PhaseSystem.SINGLE_PHASE_220V, 0.5f)
+    assertTrue("AH3-3 instant 1-3 must close immediately", "hl_inst" in ah1.energizedComponents)
+    assertFalse("AH3-3 timed 8-6 waits for delay", "hl_timed" in ah1.energizedComponents)
+    val ah2 = ahSim.step(listOf(ah, lInst, lTimed), ahWires, PhaseSystem.SINGLE_PHASE_220V, 0.6f)
+    assertTrue("AH3-3 timed 8-6 closes after delay", "hl_timed" in ah2.energizedComponents)
+
+    // 4. Time Switch: scheduled cycling on L-N + manual toggle override
+    val tsSim = CircuitSimulator()
+    val ts = PlacedComponent("ts1", ComponentType.TIME_SWITCH, x = 0f, y = 0f, isOn = false, timerSeconds = 1.0f)
+    val tsLamp = PlacedComponent("hl_ts", ComponentType.LAMP, x = 100f, y = 0f)
+    val tsWires = listOf(
+      busWire("s1", "L1", "ts1", "L"),
+      busWire("s2", "N", "ts1", "N"),
+      wire("s3", "ts1", "L1", "hl_ts", "L"),
+      wire("s4", "ts1", "N1", "hl_ts", "N"),
+    )
+    val ts1 = tsSim.step(listOf(ts, tsLamp), tsWires, PhaseSystem.SINGLE_PHASE_220V, 0.4f)
+    assertTrue("Time Switch powered on schedule turns output ON", "ts1" in ts1.timerTriggered && "hl_ts" in ts1.energizedComponents)
+    val ts2 = tsSim.step(listOf(ts, tsLamp), tsWires, PhaseSystem.SINGLE_PHASE_220V, 0.7f)
+    assertFalse("Time Switch cycles OFF after interval", "hl_ts" in ts2.energizedComponents)
+
+    // 5. Missing terminal 15 dry-contact COM hint check
+    val hintSim = CircuitSimulator()
+    val ktHint = PlacedComponent("kt_h", ComponentType.ON_DELAY_TIMER, x = 0f, y = 0f)
+    val hlHint = PlacedComponent("hl_h", ComponentType.PILOT_LIGHT_GREEN, x = 100f, y = 0f)
+    val hintSnap = hintSim.step(
+      listOf(ktHint, hlHint),
+      listOf(
+        busWire("h1", "L1", "kt_h", "A1"),
+        busWire("h2", "N", "kt_h", "A2"),
+        wire("h3", "kt_h", "18", "hl_h", "X1"),
+        busWire("h4", "N", "hl_h", "X2"),
+      ),
+      PhaseSystem.SINGLE_PHASE_220V,
+      0.05f,
+    )
+    assertNotNull("Missing pin 15 COM must show helpful hint", hintSnap.hintMessage)
+  }
+
+  @Test
+  fun ctViaTerminalBlockAmmeterMainPanelSsrSolenoidAndPhaseRelayWorkCorrectly() {
+    val sim = CircuitSimulator()
+    val panel = PlacedComponent("mp1", ComponentType.MAIN_ELECTRICAL_PANEL, x = 0f, y = 0f, isOn = true)
+    val ct = PlacedComponent("ct1", ComponentType.CURRENT_TRANSFORMER, x = 80f, y = 0f)
+    val tb = PlacedComponent("tb1", ComponentType.TERMINAL_BLOCK_2, x = 160f, y = 0f)
+    val amm = PlacedComponent("pa1", ComponentType.CHINT_DIGITAL_AMMETER, x = 240f, y = 0f)
+    val ssr = PlacedComponent("ssr1", ComponentType.SSR_AC, x = 0f, y = 120f)
+    val sol = PlacedComponent("yv1", ComponentType.SOLENOID_VALVE_AC, x = 100f, y = 120f)
+    val pr = PlacedComponent("ka_p", ComponentType.CHINT_PHASE_RELAY, x = 200f, y = 120f)
+    val okLamp = PlacedComponent("hl_ok", ComponentType.PILOT_LIGHT_GREEN, x = 300f, y = 120f)
+
+    val wires = listOf(
+      // Main Panel distributes L1 -> B1, B2
+      busWire("m1", "L1", "mp1", "L1"),
+      wire("m2", "mp1", "B1", "ct1", "P1"),
+      // CT P2 feeds SSR AC load -> AC Solenoid
+      wire("m3", "ct1", "P2", "ssr1", "L1"),
+      wire("m4", "ssr1", "L2", "yv1", "A1"),
+      busWire("m5", "N", "yv1", "A2"),
+      busWire("m6", "L1", "ssr1", "IN1"),
+      busWire("m7", "N", "ssr1", "IN2"),
+      // CT secondary wired through 2-pole terminal block to digital ammeter
+      wire("m8", "ct1", "S1", "tb1", "A1"),
+      wire("m9", "ct1", "S2", "tb1", "A2"),
+      wire("m10", "tb1", "B1", "pa1", "A1"),
+      wire("m11", "tb1", "B2", "pa1", "A2"),
+      // 3-phase sequence relay L1-L2-L3 closes 11-14 to pilot light
+      wire("m12", "mp1", "B2", "pr1_unused", "x").copy(toComponentId = "ka_p", toTerminalId = "L1"),
+      busWire("m13", "L2", "ka_p", "L2"),
+      busWire("m14", "L3", "ka_p", "L3"),
+      busWire("m15", "L1", "ka_p", "11"),
+      wire("m16", "ka_p", "14", "hl_ok", "X1"),
+      busWire("m17", "N", "hl_ok", "X2"),
+    )
+
+    val snap = sim.step(
+      listOf(panel, ct, tb, amm, ssr, sol, pr, okLamp),
+      wires,
+      PhaseSystem.THREE_PHASE_380V,
+      0.05f,
+    )
+    assertTrue("SSR AC should drive solenoid", "yv1" in snap.energizedComponents)
+    assertTrue("Phase relay in L1-L2-L3 order closes 11-14", "hl_ok" in snap.energizedComponents)
+    assertTrue(
+      "CT feeding Digital Ammeter via Terminal Block must show non-zero Amps",
+      (snap.meterReadings["pa1"]?.amps ?: 0f) > 0f,
+    )
   }
 
   @Test
@@ -309,5 +457,94 @@ class ComponentRulesTest {
     )
     assertTrue("Breaker idleLinks must be empty when OFF", brkIdle.isEmpty())
     assertEquals(1, brkActive.size)
+
+    // Synthesize logic for manual custom timer / relay with A1/A2/15/18
+    val timerPins = listOf(
+      TerminalSpec("A1", "A1", 0.2f, 0.1f, TerminalTone.COIL),
+      TerminalSpec("A2", "A2", 0.8f, 0.1f, TerminalTone.COIL),
+      TerminalSpec("15", "15", 0.3f, 0.9f, TerminalTone.COMMON),
+      TerminalSpec("18", "18", 0.7f, 0.9f, TerminalTone.NO),
+    )
+    val synth = ComponentPhotoAnalyzer.synthesizeCustomLogic(CustomComponentRole.TIMER, timerPins)
+    assertEquals("A1", synth.coilPinA)
+    assertEquals("A2", synth.coilPinB)
+    assertTrue(synth.activeLinks.any { setOf(it.fromId, it.toId) == setOf("15", "18") })
+  }
+
+  @Test
+  fun customComponentManualNcAndNoPoleLinksSimulateCorrectly() {
+    val customDef = CustomComponentDef(
+      id = "custom_relay_edit_test",
+      displayName = "Custom Changeover Relay",
+      modelLabel = "Custom",
+      shortPrefix = "K",
+      role = CustomComponentRole.RELAY,
+      description = "User-configured NC + NO poles",
+      widthDp = 90f,
+      heightDp = 90f,
+      imagePath = "",
+      terminals = listOf(
+        TerminalSpec("A1", "A1", 0.2f, 0.1f, TerminalTone.COIL),
+        TerminalSpec("A2", "A2", 0.8f, 0.1f, TerminalTone.COIL),
+        TerminalSpec("P3", "COM", 0.5f, 0.9f, TerminalTone.COMMON),
+        TerminalSpec("P4", "NC", 0.2f, 0.9f, TerminalTone.NC),
+        TerminalSpec("P5", "NO", 0.8f, 0.9f, TerminalTone.NO),
+      ),
+      coilPinA = "A1",
+      coilPinB = "A2",
+      idleLinks = listOf(CustomLinkPair("P3", "P4")),
+      activeLinks = listOf(CustomLinkPair("P3", "P5")),
+    )
+    val customDefs = mapOf(customDef.id to customDef)
+
+    val ctrlSwitch = PlacedComponent("s1", ComponentType.SINGLE_POLE_SWITCH, x = 0f, y = 0f, isOn = false)
+    val relay = PlacedComponent("k_c", ComponentType.CUSTOM_PHOTO, x = 100f, y = 0f, customDefId = customDef.id)
+    val ncLamp = PlacedComponent("hl_nc", ComponentType.PILOT_LIGHT_RED, x = 200f, y = 0f)
+    val noLamp = PlacedComponent("hl_no", ComponentType.PILOT_LIGHT_GREEN, x = 300f, y = 0f)
+
+    val wires = listOf(
+      busWire("cw1", "L1", "s1", "COM"),
+      wire("cw2", "s1", "L1", "k_c", "A1"),
+      busWire("cw3", "N", "k_c", "A2"),
+      busWire("cw4", "L1", "k_c", "P3"),
+      wire("cw5", "k_c", "P4", "hl_nc", "X1"),
+      busWire("cw6", "N", "hl_nc", "X2"),
+      wire("cw7", "k_c", "P5", "hl_no", "X1"),
+      busWire("cw8", "N", "hl_no", "X2"),
+    )
+
+    val sim = CircuitSimulator()
+    // Coil OFF -> NC pole (P3-P4) conducts, NO pole (P3-P5) open
+    val idleSnap = sim.step(listOf(ctrlSwitch, relay, ncLamp, noLamp), wires, PhaseSystem.SINGLE_PHASE_220V, 0.05f, customDefs)
+    assertTrue("NC pole P3-P4 must energize red lamp when coil is OFF", "hl_nc" in idleSnap.energizedComponents)
+    assertFalse("NO pole P3-P5 must stay open when coil is OFF", "hl_no" in idleSnap.energizedComponents)
+
+    // Turn switch ON -> coil energizes -> NC pole opens, NO pole (P3-P5) conducts
+    val activeSnap = sim.step(listOf(ctrlSwitch.copy(isOn = true), relay, ncLamp, noLamp), wires, PhaseSystem.SINGLE_PHASE_220V, 0.05f, customDefs)
+    assertFalse("NC pole P3-P4 must open when coil is ON", "hl_nc" in activeSnap.energizedComponents)
+    assertTrue("NO pole P3-P5 must energize green lamp when coil is ON", "hl_no" in activeSnap.energizedComponents)
+
+    // Verify autonomous IEC inference when AI provides terminal labels without manual user hints
+    val iecPins = listOf(
+      TerminalSpec("A1", "A1", 0.2f, 0.1f, TerminalTone.COIL),
+      TerminalSpec("A2", "A2", 0.8f, 0.1f, TerminalTone.COIL),
+      TerminalSpec("1L1", "1/L1", 0.2f, 0.2f, TerminalTone.LINE),
+      TerminalSpec("2T1", "2/T1", 0.2f, 0.8f, TerminalTone.LINE),
+      TerminalSpec("13NO", "13NO", 0.5f, 0.2f, TerminalTone.NO),
+      TerminalSpec("14NO", "14NO", 0.5f, 0.8f, TerminalTone.NO),
+      TerminalSpec("21NC", "21NC", 0.8f, 0.2f, TerminalTone.NC),
+      TerminalSpec("22NC", "22NC", 0.8f, 0.8f, TerminalTone.NC),
+    )
+    val (iecIdle, iecActive) = ComponentPhotoAnalyzer.sanitizeCustomComponentLinks(
+      role = CustomComponentRole.CONTACTOR,
+      terminals = iecPins,
+      coilPinA = "A1",
+      coilPinB = "A2",
+      rawIdleLinks = emptyList(),
+      rawActiveLinks = emptyList(),
+    )
+    assertTrue("Auto IEC inference must connect 21NC-22NC in idleLinks", iecIdle.any { setOf(it.fromId, it.toId) == setOf("21NC", "22NC") })
+    assertTrue("Auto IEC inference must connect 1L1-2T1 in activeLinks", iecActive.any { setOf(it.fromId, it.toId) == setOf("1L1", "2T1") })
+    assertTrue("Auto IEC inference must connect 13NO-14NO in activeLinks", iecActive.any { setOf(it.fromId, it.toId) == setOf("13NO", "14NO") })
   }
 }

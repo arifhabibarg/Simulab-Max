@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -377,6 +378,7 @@ fun ComponentPickerSheet(
   customComponents: List<CustomComponentDef>,
   onSelectComponent: (ComponentType) -> Unit,
   onSelectCustomComponent: (CustomComponentDef) -> Unit,
+  onEditCustomComponentDef: (CustomComponentDef) -> Unit = {},
   onDeleteCustomComponentDef: (String) -> Unit,
   onOpenAddPhotoAi: () -> Unit,
   onDismiss: () -> Unit,
@@ -765,14 +767,45 @@ fun ComponentPickerSheet(
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "${def.terminals.size} pins",
-                    fontSize = 8.5.sp,
+                    text = "${def.terminals.size} pins · ${def.idleLinks.size}NC/${def.activeLinks.size}NO",
+                    fontSize = 8.2.sp,
                     lineHeight = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = SimulubEmeraldDark,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
+                  Surface(
+                    onClick = {
+                      onDismiss()
+                      onEditCustomComponentDef(def)
+                    },
+                    color = SimulubEmerald.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                      .padding(top = 3.dp)
+                      .testTag("edit_custom_comp_${def.id}"),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                      Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "Edit ${def.displayName}",
+                        tint = SimulubEmeraldDark,
+                        modifier = Modifier.size(11.dp),
+                      )
+                      Text(
+                        text = "Edit",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SimulubEmeraldDark,
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -961,6 +994,22 @@ fun ComponentPickerSheet(
             color = SimulubEmeraldDark,
             modifier = Modifier.fillMaxWidth(),
           )
+          if (def.idleLinks.isNotEmpty() || def.activeLinks.isNotEmpty()) {
+            Text(
+              text = buildString {
+                if (def.idleLinks.isNotEmpty()) {
+                  append("NC: ${def.idleLinks.joinToString(", ") { "${it.fromId}↔${it.toId}" }}")
+                }
+                if (def.activeLinks.isNotEmpty()) {
+                  if (isNotEmpty()) append(" · ")
+                  append("NO: ${def.activeLinks.joinToString(", ") { "${it.fromId}↔${it.toId}" }}")
+                }
+              },
+              fontSize = 11.5.sp,
+              color = Color(0xFF0369A1),
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
         }
       },
       confirmButton = {
@@ -977,6 +1026,15 @@ fun ComponentPickerSheet(
       },
       dismissButton = {
         Row {
+          TextButton(
+            onClick = {
+              detailCustomComponent = null
+              onDismiss()
+              onEditCustomComponentDef(def)
+            },
+          ) {
+            Text("Edit Pins", color = SimulubEmeraldDark, fontWeight = FontWeight.SemiBold)
+          }
           TextButton(
             onClick = {
               onDeleteCustomComponentDef(def.id)
@@ -1073,6 +1131,7 @@ fun ComponentInspectorDialog(
   customDefs: Map<String, CustomComponentDef> = emptyMap(),
   onDismiss: () -> Unit,
   onRotate: () -> Unit,
+  onEditCustomSpec: (() -> Unit)? = null,
   onUpdate: (String, Float) -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -1110,6 +1169,22 @@ fun ComponentInspectorDialog(
             valueRange = 0.5f..15f,
             colors = SliderDefaults.colors(thumbColor = SimulubEmerald, activeTrackColor = SimulubEmerald),
           )
+        }
+        if (onEditCustomSpec != null) {
+          OutlinedButton(
+            onClick = {
+              onDismiss()
+              onEditCustomSpec()
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("inspector_edit_custom_pins_button"),
+          ) {
+            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Edit Pins & NC/NO Poles")
+          }
         }
         Row(
           modifier = Modifier.fillMaxWidth(),

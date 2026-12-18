@@ -76,7 +76,11 @@ sealed interface AiAnalyzerUiState {
     val bitmap: Bitmap,
     val stepMessage: String = "Analyzing Terminals...",
   ) : AiAnalyzerUiState
-  data class Preview(val bitmap: Bitmap, val draft: AnalyzedComponentDraft) : AiAnalyzerUiState
+  data class Preview(
+    val bitmap: Bitmap,
+    val draft: AnalyzedComponentDraft,
+    val editingDefId: String? = null,
+  ) : AiAnalyzerUiState
   data class Error(
     val bitmap: Bitmap?,
     val message: String,
@@ -313,7 +317,12 @@ class WorkbenchViewModel(
     }
   }
 
-  fun addComponent(type: ComponentType) {
+  fun addComponent(
+    type: ComponentType,
+    preferredX: Float? = null,
+    preferredY: Float? = null,
+  ) {
+    if (_uiState.value.isRunning) stopSimulation()
     _uiState.update { state ->
       pushUndoSnapshot(state.toSnapshot())
       val count = state.components.count { it.resolvedShortPrefix(state.customComponents) == type.shortPrefix } + 1
@@ -322,6 +331,8 @@ class WorkbenchViewModel(
         targetH = type.heightDp,
         existing = state.components,
         customDefs = state.customComponents,
+        preferredX = preferredX,
+        preferredY = preferredY,
       )
       val defaultOn = type.name.startsWith("MCB_") ||
         type.name.startsWith("RCD_") ||
@@ -331,6 +342,7 @@ class WorkbenchViewModel(
         type == ComponentType.SWITCHED_SOCKET ||
         type == ComponentType.MCCB ||
         type == ComponentType.MPCB ||
+        type == ComponentType.MAIN_ELECTRICAL_PANEL ||
         type.name.startsWith("DISCONNECTOR")
       val newComp = PlacedComponent(
         id = "c_${UUID.randomUUID().toString().take(8)}",
@@ -344,6 +356,8 @@ class WorkbenchViewModel(
         components = state.components + newComp,
         selectedComponentId = newComp.id,
         selectedWireId = null,
+        selectedDraftStubId = null,
+        statusMessage = "${type.displayName} (${newComp.label}) added",
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
       )
@@ -352,7 +366,12 @@ class WorkbenchViewModel(
     scheduleAutoSave()
   }
 
-  fun addCustomComponent(def: CustomComponentDef) {
+  fun addCustomComponent(
+    def: CustomComponentDef,
+    preferredX: Float? = null,
+    preferredY: Float? = null,
+  ) {
+    if (_uiState.value.isRunning) stopSimulation()
     _uiState.update { state ->
       pushUndoSnapshot(state.toSnapshot())
       val count = state.components.count { it.resolvedShortPrefix(state.customComponents) == def.shortPrefix } + 1
@@ -361,6 +380,8 @@ class WorkbenchViewModel(
         targetH = def.heightDp,
         existing = state.components,
         customDefs = state.customComponents + (def.id to def),
+        preferredX = preferredX,
+        preferredY = preferredY,
       )
       val defaultOn = def.role == CustomComponentRole.BREAKER
       val newComp = PlacedComponent(
@@ -378,6 +399,8 @@ class WorkbenchViewModel(
         customComponents = state.customComponents + (def.id to def),
         selectedComponentId = newComp.id,
         selectedWireId = null,
+        selectedDraftStubId = null,
+        statusMessage = "${def.displayName} (${newComp.label}) added",
         canUndo = undoStack.isNotEmpty(),
         canRedo = redoStack.isNotEmpty(),
       )
@@ -394,35 +417,47 @@ class WorkbenchViewModel(
     val scaled = CustomComponentImageStore.scaleBitmapDown(bitmap, maxDimPx = 960)
     _aiState.value = AiAnalyzerUiState.Analyzing(
       bitmap = scaled,
-      stepMessage = "Cropping & straightening photo...",
+      stepMessage = if (generateBlockGraphic) {
+        "AI generating clean studio component..."
+      } else {
+        "Cropping & straightening photo..."
+      },
     )
     viewModelScope.launch {
-      val prepared = CustomComponentImageStore.cleanBackgroundAndCrop(scaled)
-      var workingBitmap = prepared
+      val preparedOriginal = CustomComponentImageStore.cleanBackgroundAndCrop(scaled, allowDeskew = true)
+      val workingBitmap: Bitmap
+      val referenceOriginal: Bitmap?
+
       if (generateBlockGraphic) {
-        _aiState.value = AiAnalyzerUiState.Analyzing(
-          bitmap = prepared,
-          stepMessage = "AI creating upright clean block graphic...",
-        )
-        val genResult = photoAnalyzer.generateCleanComponentBlock(prepared, hint)
+        val genResult = photoAnalyzer.generateCleanComponentBlock(preparedOriginal, hint)
         if (genResult.isFailure) {
-          val err = genResult.exceptionOrNull()
+          val reason = genResult.exceptionOrNull()?.localizedMessage ?: "Image generation failed."
           _aiState.value = AiAnalyzerUiState.Error(
-            bitmap = prepared,
-            message = err?.localizedMessage ?: "Failed to generate clean block graphic.",
+            bitmap = preparedOriginal,
+            message = "AI could not redraw a new component image: $reason",
             failedDuringBlockRender = true,
           )
           return@launch
         }
-        val rawBlock = genResult.getOrThrow()
-        workingBitmap = CustomComponentImageStore.cleanBackgroundAndCrop(rawBlock)
+        workingBitmap = CustomComponentImageStore.cleanBackgroundAndCrop(
+          bitmap = genResult.getOrThrow(),
+          allowDeskew = false,
+        )
+        referenceOriginal = preparedOriginal
+      } else {
+        workingBitmap = preparedOriginal
+        referenceOriginal = null
       }
 
       _aiState.value = AiAnalyzerUiState.Analyzing(
         bitmap = workingBitmap,
-        stepMessage = "Detecting screw poles & contacts...",
+        stepMessage = "Analyzing function, NO/NC links & poles...",
       )
-      val result = photoAnalyzer.analyzePhoto(workingBitmap, hint)
+      val result = photoAnalyzer.analyzePhoto(
+        bitmap = workingBitmap,
+        userHint = hint,
+        referenceOriginalBitmap = referenceOriginal,
+      )
       result.onSuccess { draft ->
         _aiState.value = AiAnalyzerUiState.Preview(workingBitmap, draft)
       }.onFailure { err ->
@@ -433,6 +468,12 @@ class WorkbenchViewModel(
         )
       }
     }
+  }
+
+  fun startBlankManualCustomComponent(hint: String) {
+    val cleanTitle = hint.trim().ifBlank { "Custom Module" }.take(40)
+    val cardBitmap = ComponentPhotoAnalyzer.createBlankComponentBitmap(cleanTitle, terminalsCount = 4)
+    startManualCustomComponent(cardBitmap, cleanTitle)
   }
 
   fun startManualCustomComponent(bitmap: Bitmap, hint: String) {
@@ -473,13 +514,42 @@ class WorkbenchViewModel(
     }
   }
 
+  fun startEditCustomComponent(def: CustomComponentDef) {
+    if (_uiState.value.isRunning) stopSimulation()
+    viewModelScope.launch {
+      val loaded = CustomComponentImageStore.loadRawBitmap(def.imagePath)
+        ?: ComponentPhotoAnalyzer.createBlankComponentBitmap(def.displayName, def.terminals.size)
+      val draft = AnalyzedComponentDraft(
+        displayName = def.displayName,
+        modelLabel = def.modelLabel,
+        shortPrefix = def.shortPrefix,
+        role = def.role,
+        description = def.description,
+        terminals = def.terminals,
+        coilPinA = def.coilPinA,
+        coilPinB = def.coilPinB,
+        idleLinks = def.idleLinks,
+        activeLinks = def.activeLinks,
+        timerSecondsDefault = def.timerSecondsDefault,
+      )
+      _aiState.value = AiAnalyzerUiState.Preview(
+        bitmap = loaded,
+        draft = draft,
+        editingDefId = def.id,
+      )
+    }
+  }
+
   fun saveAndPlaceCustomComponent(
     context: Context,
     bitmap: Bitmap,
     draft: AnalyzedComponentDraft,
+    preferredX: Float? = null,
+    preferredY: Float? = null,
   ) {
+    val existingEditId = (_aiState.value as? AiAnalyzerUiState.Preview)?.editingDefId
     viewModelScope.launch {
-      val defId = "custom_${UUID.randomUUID().toString().take(8)}"
+      val defId = existingEditId ?: "custom_${UUID.randomUUID().toString().take(8)}"
       // Bitmap from Preview is already cropped & deskewed; keep exact pixel bounds so (rx, ry) pins stay 1:1
       val prepared = bitmap
       val imagePath = CustomComponentImageStore.saveComponentBitmap(context, defId, prepared)
@@ -493,6 +563,7 @@ class WorkbenchViewModel(
       }
       val targetHeightDp = (baseWidthDp * aspectRatio).coerceIn(55f, 210f)
       val finalWidthDp = (targetHeightDp / aspectRatio).coerceIn(50f, 175f)
+      val existingDef = existingEditId?.let { _uiState.value.customComponents[it] }
       val def = CustomComponentDef(
         id = defId,
         displayName = draft.displayName,
@@ -509,13 +580,36 @@ class WorkbenchViewModel(
         idleLinks = draft.idleLinks,
         activeLinks = draft.activeLinks,
         timerSecondsDefault = draft.timerSecondsDefault,
+        createdAtMillis = existingDef?.createdAtMillis ?: System.currentTimeMillis(),
       )
       localRepository.saveCustomComponent(def)
-      addCustomComponent(def)
-      _aiState.value = AiAnalyzerUiState.Idle
-      _uiState.update {
-        it.copy(statusMessage = "${def.displayName} (${def.terminals.size} pins) added")
+      if (existingEditId != null) {
+        val validTermIds = def.terminals.map { it.id }.toSet()
+        _uiState.update { st ->
+          val editedCompIds = st.components.filter { it.customDefId == existingEditId }.map { it.id }.toSet()
+          val cleanedWires = st.wires.filter { w ->
+            val fromOk = w.fromComponentId !in editedCompIds || w.fromTerminalId in validTermIds
+            val toOk = w.toComponentId !in editedCompIds || w.toTerminalId in validTermIds
+            fromOk && toOk
+          }
+          val updatedComps = st.components.map { comp ->
+            if (comp.customDefId == existingEditId && def.role == CustomComponentRole.TIMER) {
+              comp.copy(timerSeconds = def.timerSecondsDefault)
+            } else comp
+          }
+          st.copy(
+            components = updatedComps,
+            wires = cleanedWires,
+            customComponents = st.customComponents + (def.id to def),
+            statusMessage = "${def.displayName} updated (${def.terminals.size} pins)",
+          )
+        }
+        soundEngine.playUiTap()
+        scheduleAutoSave()
+      } else {
+        addCustomComponent(def, preferredX = preferredX, preferredY = preferredY)
       }
+      _aiState.value = AiAnalyzerUiState.Idle
     }
   }
 
@@ -546,23 +640,43 @@ class WorkbenchViewModel(
     targetH: Float,
     existing: List<PlacedComponent>,
     customDefs: Map<String, CustomComponentDef>,
+    preferredX: Float? = null,
+    preferredY: Float? = null,
   ): Pair<Float, Float> {
-    val colXs = listOf(25f, 175f, 325f)
-    for (row in 0..15) {
-      val candY = 100f + row * 175f
-      for (candX in colXs) {
-        val overlaps = existing.any { c ->
-          val w = c.resolvedWidthDp(customDefs)
-          val h = c.resolvedHeightDp(customDefs)
-          val cw = if (c.rotation % 180 == 0) w else h
-          val ch = if (c.rotation % 180 == 0) h else w
-          candX < c.x + cw + 12f && candX + targetW + 12f > c.x &&
-            candY < c.y + ch + 24f && candY + targetH + 24f > c.y
+    fun overlapsAny(candX: Float, candY: Float): Boolean = existing.any { c ->
+      val w = c.resolvedWidthDp(customDefs)
+      val h = c.resolvedHeightDp(customDefs)
+      val cw = if (c.rotation % 180 == 0) w else h
+      val ch = if (c.rotation % 180 == 0) h else w
+      candX < c.x + cw + 12f && candX + targetW + 12f > c.x &&
+        candY < c.y + ch + 24f && candY + targetH + 24f > c.y
+    }
+
+    if (preferredX != null && preferredY != null) {
+      val anchorX = snapToWorkbenchGrid(preferredX - targetW / 2f).coerceIn(-600f, 1800f)
+      val anchorY = snapToWorkbenchGrid(preferredY - targetH / 2f).coerceIn(90f, 1800f)
+      val stepX = (snapToWorkbenchGrid(targetW + 25f)).coerceAtLeast(100f)
+      val stepY = (snapToWorkbenchGrid(targetH + 35f)).coerceAtLeast(125f)
+      for (ring in 0..8) {
+        for (dyIdx in -ring..ring) {
+          for (dxIdx in -ring..ring) {
+            val candX = snapToWorkbenchGrid(anchorX + dxIdx * stepX).coerceIn(-600f, 2000f)
+            val candY = snapToWorkbenchGrid(anchorY + dyIdx * stepY).coerceIn(90f, 2200f)
+            if (!overlapsAny(candX, candY)) return candX to candY
+          }
         }
-        if (!overlaps) return candX to candY
       }
     }
-    return 25f to 100f
+
+    val colXs = listOf(25f, 175f, 325f, 475f, 625f)
+    for (row in 0..24) {
+      val candY = 100f + row * 175f
+      for (candX in colXs) {
+        if (!overlapsAny(candX, candY)) return candX to candY
+      }
+    }
+    val bottomY = (existing.maxOfOrNull { it.y + it.resolvedHeightDp(customDefs) } ?: 100f) + 50f
+    return 25f to snapToWorkbenchGrid(bottomY)
   }
 
   fun moveComponent(componentId: String, dxDp: Float, dyDp: Float) {

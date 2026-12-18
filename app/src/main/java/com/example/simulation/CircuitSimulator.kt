@@ -99,17 +99,20 @@ class CircuitSimulator {
       ComponentType.CHINT_STAR_DELTA_TIMER,
       ComponentType.LEVEL_CTRL_RELAY,
       ComponentType.WATER_PUMP,
+      ComponentType.TIME_SWITCH,
       ComponentType.SMPS,
       ComponentType.CONTROL_TRANSFORMER,
     )
 
     // Multi-pass fixed-point evaluation (resolves latching, interlocking, cascades, sensors, phase-loss trips)
     val maxPasses = 12
-    for (pass in 0 until maxPasses) {
-      val prevCoils = energizedCoils.toSet()
-      val prevSmps = smpsActive.toSet()
-      val prevXfmr = transformerActive.toSet()
-      val prevSensors = activeSensors.toSet()
+    fun solvePasses(updateTimersDuringPass: Boolean) {
+      for (pass in 0 until maxPasses) {
+        val prevCoils = energizedCoils.toSet()
+        val prevSmps = smpsActive.toSet()
+        val prevXfmr = transformerActive.toSet()
+        val prevSensors = activeSensors.toSet()
+        val prevTriggered = timerTriggered.toSet()
 
       val adj = mutableMapOf<String, MutableSet<String>>()
       wireAdj.forEach { (k, v) -> adj[k] = v.toMutableSet() }
@@ -240,7 +243,8 @@ class CircuitSimulator {
           ComponentType.PILOT_LIGHT_GREEN, ComponentType.PILOT_LIGHT_RED,
           ComponentType.PILOT_LIGHT_YELLOW, ComponentType.CHINT_ILLUMINATED_PB,
           ComponentType.BUZZER, -> listOf("X1" to "X2")
-          ComponentType.LAMP, ComponentType.FLUORESCENT_LAMP, ComponentType.SMPS -> listOf("L" to "N")
+          ComponentType.LAMP, ComponentType.FLUORESCENT_LAMP,
+          ComponentType.SMPS, ComponentType.TIME_SWITCH -> listOf("L" to "N")
           ComponentType.WATER_PUMP -> listOf("R" to "C")
           ComponentType.CONTROL_TRANSFORMER -> listOf("P0" to "P220", "P0" to "P380")
           else -> listOf("A1" to "A2")
@@ -376,6 +380,14 @@ class CircuitSimulator {
             )
             if (v >= 100f) smpsActive.add(comp.id)
           }
+          ComponentType.TIME_SWITCH -> {
+            val v = voltageBetween(
+              nodePotentials[nodeKey(comp.id, "L")],
+              nodePotentials[nodeKey(comp.id, "N")],
+              phaseSystem,
+            )
+            if (v >= 100f) energizedCoils.add(comp.id)
+          }
           ComponentType.CONTROL_TRANSFORMER -> {
             val v220 = voltageBetween(
               nodePotentials[nodeKey(comp.id, "P0")],
@@ -436,38 +448,60 @@ class CircuitSimulator {
         }
       }
 
-      // Check timers on pass 0 before recomputing contacts if already timed out
-      for (comp in components) {
-        if (comp.type == ComponentType.ON_DELAY_TIMER ||
-          comp.type == ComponentType.CHINT_STAR_DELTA_TIMER ||
-          comp.type == ComponentType.TIMER_AH3_3 ||
-          comp.resolvedDef(customDefs)?.role == CustomComponentRole.TIMER
-        ) {
-          val elapsed = timerElapsed[comp.id] ?: 0f
-          if (comp.id in energizedCoils && elapsed >= comp.timerSeconds) {
-            timerTriggered.add(comp.id)
-          }
-        } else if (comp.type == ComponentType.OFF_DELAY_TIMER) {
-          val hold = timerOffHoldRemaining[comp.id] ?: 0f
-          if (comp.id in energizedCoils || hold > 0f) {
-            timerTriggered.add(comp.id)
-          }
-        } else if (comp.type == ComponentType.TWIN_TIMER_RELAY) {
-          if (comp.id in energizedCoils && (twinPhaseState[comp.id] == true)) {
-            timerTriggered.add(comp.id)
+      // Evaluate current timer output contacts inside the pass loop
+      if (updateTimersDuringPass) {
+        for (comp in components) {
+          val target = comp.timerSeconds.coerceAtLeast(0.5f)
+          if (comp.type == ComponentType.ON_DELAY_TIMER ||
+            comp.type == ComponentType.CHINT_STAR_DELTA_TIMER ||
+            comp.type == ComponentType.TIMER_AH3_3 ||
+            comp.resolvedDef(customDefs)?.role == CustomComponentRole.TIMER
+          ) {
+            val elapsed = timerElapsed[comp.id] ?: 0f
+            if (comp.id in energizedCoils && elapsed >= target) {
+              timerTriggered.add(comp.id)
+            } else {
+              timerTriggered.remove(comp.id)
+            }
+          } else if (comp.type == ComponentType.OFF_DELAY_TIMER) {
+            val hold = timerOffHoldRemaining[comp.id] ?: 0f
+            if (comp.id in energizedCoils || hold > 0f) {
+              timerTriggered.add(comp.id)
+            } else {
+              timerTriggered.remove(comp.id)
+            }
+          } else if (comp.type == ComponentType.TWIN_TIMER_RELAY) {
+            if (comp.id in energizedCoils) {
+              val phase = twinPhaseState.getOrPut(comp.id) { true }
+              if (phase) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
+            } else {
+              timerTriggered.remove(comp.id)
+            }
+          } else if (comp.type == ComponentType.TIME_SWITCH) {
+            if (comp.id in energizedCoils) {
+              val phase = twinPhaseState.getOrPut(comp.id) { true }
+              if (phase != comp.isOn) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
+            } else {
+              if (comp.isOn) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
+            }
           }
         }
       }
 
-      if (pass > 0 &&
-        energizedCoils == prevCoils &&
-        smpsActive == prevSmps &&
-        transformerActive == prevXfmr &&
-        activeSensors == prevSensors
-      ) {
-        break
+        if (pass > 0 &&
+          energizedCoils == prevCoils &&
+          smpsActive == prevSmps &&
+          transformerActive == prevXfmr &&
+          activeSensors == prevSensors &&
+          timerTriggered == prevTriggered
+        ) {
+          break
+        }
       }
     }
+
+    solvePasses(updateTimersDuringPass = true)
+    val triggeredBeforeAdvance = timerTriggered.toSet()
 
     // Advance timer accumulators using dtSeconds
     for (comp in components) {
@@ -503,18 +537,43 @@ class CircuitSimulator {
         ComponentType.TWIN_TIMER_RELAY -> {
           val target = comp.timerSeconds.coerceAtLeast(0.5f)
           if (comp.id in energizedCoils) {
+            val curPhase = twinPhaseState.getOrPut(comp.id) { true }
             var next = (timerElapsed[comp.id] ?: 0f) + dtSeconds
+            var phase = curPhase
             if (next >= target) {
               next -= target
-              twinPhaseState[comp.id] = !(twinPhaseState[comp.id] ?: false)
+              phase = !phase
+              twinPhaseState[comp.id] = phase
             }
             timerElapsed[comp.id] = next
             timerProgress[comp.id] = (next / target).coerceIn(0f, 1f)
-            if (twinPhaseState[comp.id] == true) timerTriggered.add(comp.id)
+            if (phase) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
           } else {
             timerElapsed[comp.id] = 0f
             timerProgress[comp.id] = 0f
-            twinPhaseState[comp.id] = false
+            twinPhaseState.remove(comp.id)
+            timerTriggered.remove(comp.id)
+          }
+        }
+        ComponentType.TIME_SWITCH -> {
+          val target = comp.timerSeconds.coerceAtLeast(0.5f)
+          if (comp.id in energizedCoils) {
+            val curPhase = twinPhaseState.getOrPut(comp.id) { true }
+            var next = (timerElapsed[comp.id] ?: 0f) + dtSeconds
+            var phase = curPhase
+            if (next >= target) {
+              next -= target
+              phase = !phase
+              twinPhaseState[comp.id] = phase
+            }
+            timerElapsed[comp.id] = next
+            timerProgress[comp.id] = (next / target).coerceIn(0f, 1f)
+            if (phase != comp.isOn) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
+          } else {
+            timerElapsed[comp.id] = 0f
+            timerProgress[comp.id] = 0f
+            twinPhaseState.remove(comp.id)
+            if (comp.isOn) timerTriggered.add(comp.id) else timerTriggered.remove(comp.id)
           }
         }
         ComponentType.CUSTOM_PHOTO -> {
@@ -536,15 +595,128 @@ class CircuitSimulator {
       }
     }
 
+    // Re-run circuit solver immediately if any timer output contact toggled on this tick (eliminates 1-tick output lag)
+    if (timerTriggered != triggeredBeforeAdvance && faultMessage == null) {
+      solvePasses(updateTimersDuringPass = false)
+    }
+
     // Generate helpful educational wiring hints when common beginner mistakes happen
     for (comp in components) {
+      if (hintMessage != null) break
       when (comp.type) {
         ComponentType.OVERLOAD_RELAY -> {
           val p97Hot = nodePotentials[nodeKey(comp.id, "97")]?.isHot == true
           val wired96 = wireAdj[nodeKey(comp.id, "96")].orEmpty().isNotEmpty()
           val wired95 = wireAdj[nodeKey(comp.id, "95")].orEmpty().isNotEmpty()
-          if (p97Hot && wired96 && !wired95 && hintMessage == null) {
+          if (p97Hot && wired96 && !wired95) {
             hintMessage = "${comp.label}: 95-96 (NC) & 97-98 (NO) are separate contacts — feed Line to 95 (jumper 95→97 for trip alarm on 98)."
+          }
+        }
+        ComponentType.ON_DELAY_TIMER,
+        ComponentType.OFF_DELAY_TIMER,
+        ComponentType.TWIN_TIMER_RELAY,
+        ComponentType.CHINT_STAR_DELTA_TIMER -> {
+          val wiredA1 = wireAdj[nodeKey(comp.id, "A1")].orEmpty().isNotEmpty()
+          val wiredA2 = wireAdj[nodeKey(comp.id, "A2")].orEmpty().isNotEmpty()
+          val wired15 = wireAdj[nodeKey(comp.id, "15")].orEmpty().isNotEmpty()
+          val wiredOut = wireAdj[nodeKey(comp.id, "18")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "16")].orEmpty().isNotEmpty()
+          if (wiredA1 && !wiredA2) {
+            hintMessage = "${comp.label}: Connect A2 to Neutral (N) so the timer coil can energize."
+          } else if (wiredOut && !wired15) {
+            hintMessage = "${comp.label}: Terminal 15 is the dry COM input — jumper Line (L1) to 15 so 18 (NO) / 16 (NC) can deliver output."
+          }
+        }
+        ComponentType.TIMER_AH3_3 -> {
+          val wired2 = wireAdj[nodeKey(comp.id, "2")].orEmpty().isNotEmpty()
+          val wired7 = wireAdj[nodeKey(comp.id, "7")].orEmpty().isNotEmpty()
+          val wired1 = wireAdj[nodeKey(comp.id, "1")].orEmpty().isNotEmpty()
+          val wired1Out = wireAdj[nodeKey(comp.id, "3")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "4")].orEmpty().isNotEmpty()
+          val wired8 = wireAdj[nodeKey(comp.id, "8")].orEmpty().isNotEmpty()
+          val wired8Out = wireAdj[nodeKey(comp.id, "5")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "6")].orEmpty().isNotEmpty()
+          if (wired2 && !wired7) {
+            hintMessage = "${comp.label}: Connect pin 7 to Neutral (N) to power the AH3-3 coil (pins 2-7)."
+          } else if (wired8Out && !wired8) {
+            hintMessage = "${comp.label}: Pin 8 is dry COM for timed contacts 5 (NC) / 6 (NO) — connect Line to pin 8."
+          } else if (wired1Out && !wired1) {
+            hintMessage = "${comp.label}: Pin 1 is dry COM for instant contacts 3 (NO) / 4 (NC) — connect Line to pin 1."
+          }
+        }
+        ComponentType.RELAY_8PIN -> {
+          val wired2 = wireAdj[nodeKey(comp.id, "2")].orEmpty().isNotEmpty()
+          val wired7 = wireAdj[nodeKey(comp.id, "7")].orEmpty().isNotEmpty()
+          val wired1 = wireAdj[nodeKey(comp.id, "1")].orEmpty().isNotEmpty()
+          val wired1Out = wireAdj[nodeKey(comp.id, "3")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "4")].orEmpty().isNotEmpty()
+          val wired8 = wireAdj[nodeKey(comp.id, "8")].orEmpty().isNotEmpty()
+          val wired8Out = wireAdj[nodeKey(comp.id, "5")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "6")].orEmpty().isNotEmpty()
+          if (wired2 && !wired7) {
+            hintMessage = "${comp.label}: Connect pin 7 to Neutral (N) to power the relay coil (pins 2-7)."
+          } else if (wired1Out && !wired1) {
+            hintMessage = "${comp.label}: Pin 1 is dry COM for contacts 3/4 — connect Line to pin 1."
+          } else if (wired8Out && !wired8) {
+            hintMessage = "${comp.label}: Pin 8 is dry COM for contacts 5/6 — connect Line to pin 8."
+          }
+        }
+        ComponentType.AUXILIARY_RELAY_AC,
+        ComponentType.AUXILIARY_RELAY_DC -> {
+          val wiredA1 = wireAdj[nodeKey(comp.id, "A1")].orEmpty().isNotEmpty()
+          val wiredA2 = wireAdj[nodeKey(comp.id, "A2")].orEmpty().isNotEmpty()
+          val wiredCom = wireAdj[nodeKey(comp.id, "COM")].orEmpty().isNotEmpty()
+          val wiredOut = wireAdj[nodeKey(comp.id, "NO")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "NC")].orEmpty().isNotEmpty()
+          if (comp.type == ComponentType.AUXILIARY_RELAY_AC && wiredA1 && !wiredA2) {
+            hintMessage = "${comp.label}: Connect A2 to Neutral (N) to energize the relay coil."
+          } else if (wiredOut && !wiredCom) {
+            hintMessage = "${comp.label}: Connect supply to COM terminal to feed NO/NC output."
+          }
+        }
+        ComponentType.LEVEL_CTRL_RELAY -> {
+          val wiredA1 = wireAdj[nodeKey(comp.id, "A1")].orEmpty().isNotEmpty()
+          val wiredA2 = wireAdj[nodeKey(comp.id, "A2")].orEmpty().isNotEmpty()
+          val wiredCom = wireAdj[nodeKey(comp.id, "COM")].orEmpty().isNotEmpty()
+          val wiredNo = wireAdj[nodeKey(comp.id, "NO")].orEmpty().isNotEmpty()
+          val wiredNc = wireAdj[nodeKey(comp.id, "NC")].orEmpty().isNotEmpty()
+          if (wiredA1 && !wiredA2) {
+            hintMessage = "${comp.label}: Connect A2 to Neutral (N) to power the Level Relay coil."
+          } else if ((wiredNo || wiredNc) && !wiredCom) {
+            hintMessage = "${comp.label}: Connect supply to COM terminal to feed NO/NC output."
+          } else if (comp.id in energizedCoils && !comp.isOn && wiredNo) {
+            hintMessage = "${comp.label}: Powered — tap Level Relay in Run mode to trigger water probe (closes COM→NO)."
+          }
+        }
+        ComponentType.CHINT_PHASE_RELAY -> {
+          val wired11 = wireAdj[nodeKey(comp.id, "11")].orEmpty().isNotEmpty()
+          val wiredOut = wireAdj[nodeKey(comp.id, "14")].orEmpty().isNotEmpty() ||
+            wireAdj[nodeKey(comp.id, "12")].orEmpty().isNotEmpty()
+          if (wiredOut && !wired11) {
+            hintMessage = "${comp.label}: Terminal 11 is dry COM — connect control Line to 11 for 14 (NO) / 12 (NC) output."
+          }
+        }
+        ComponentType.SSR_AC,
+        ComponentType.SSR_DC -> {
+          val wiredL1 = wireAdj[nodeKey(comp.id, "L1")].orEmpty().isNotEmpty()
+          val wiredL2 = wireAdj[nodeKey(comp.id, "L2")].orEmpty().isNotEmpty()
+          if (wiredL2 && !wiredL1) {
+            hintMessage = "${comp.label}: Connect load supply to L1 so output L2 receives power when triggered."
+          }
+        }
+        ComponentType.TIME_SWITCH -> {
+          val wiredL = wireAdj[nodeKey(comp.id, "L")].orEmpty().isNotEmpty()
+          val wiredN = wireAdj[nodeKey(comp.id, "N")].orEmpty().isNotEmpty()
+          if (wiredL && !wiredN) {
+            hintMessage = "${comp.label}: Connect N to Neutral (N) so the Time Switch clock motor runs."
+          }
+        }
+        ComponentType.ENERGY_METER_1PH,
+        ComponentType.ELECTRICITY_METER -> {
+          val wiredLin = wireAdj[nodeKey(comp.id, "LIN")].orEmpty().isNotEmpty()
+          val wiredNin = wireAdj[nodeKey(comp.id, "NIN")].orEmpty().isNotEmpty()
+          if (wiredLin && !wiredNin) {
+            hintMessage = "${comp.label}: Connect NIN to Neutral (N) so the kWh meter powers on and measures voltage."
           }
         }
         ComponentType.NPN_PROX_NO,
@@ -554,8 +726,10 @@ class CircuitSimulator {
           val wiredPos = wireAdj[nodeKey(comp.id, "POS")].orEmpty().isNotEmpty()
           val wiredOut = wireAdj[nodeKey(comp.id, "OUT")].orEmpty().isNotEmpty()
           val wiredNeg = wireAdj[nodeKey(comp.id, "NEG")].orEmpty().isNotEmpty()
-          if ((wiredPos || wiredOut) && !wiredNeg && hintMessage == null) {
+          if ((wiredPos || wiredOut) && !wiredNeg) {
             hintMessage = "${comp.label}: Connect (-) terminal to SMPS 0V (-V) to power this 3-wire 24V DC sensor."
+          } else if (wiredNeg && wiredOut && !wiredPos) {
+            hintMessage = "${comp.label}: Connect (+) terminal to SMPS +24V (+V) to power this 3-wire 24V DC sensor."
           }
         }
         else -> Unit
@@ -648,14 +822,23 @@ class CircuitSimulator {
             energizedComponents.add(comp.id)
           }
         }
-        ComponentType.KEYCARD_SWITCH,
-        ComponentType.TIME_SWITCH -> {
+        ComponentType.KEYCARD_SWITCH -> {
           val v = voltageBetween(
             nodePotentials[nodeKey(comp.id, "L")],
             nodePotentials[nodeKey(comp.id, "N")],
             phaseSystem,
           )
           if (comp.isOn && v >= 100f) {
+            energizedComponents.add(comp.id)
+          }
+        }
+        ComponentType.TIME_SWITCH -> {
+          val v = voltageBetween(
+            nodePotentials[nodeKey(comp.id, "L")],
+            nodePotentials[nodeKey(comp.id, "N")],
+            phaseSystem,
+          )
+          if (comp.id in timerTriggered && v >= 100f) {
             energizedComponents.add(comp.id)
           }
         }
@@ -876,10 +1059,14 @@ class CircuitSimulator {
         }
         ComponentType.AMMETER_AC,
         ComponentType.CHINT_DIGITAL_AMMETER -> {
+          val a1Wired = wireAdj[nodeKey(comp.id, "A1")].orEmpty().isNotEmpty()
+          val a2Wired = wireAdj[nodeKey(comp.id, "A2")].orEmpty().isNotEmpty()
           val p1 = nodePotentials[nodeKey(comp.id, "A1")]
           val p2 = nodePotentials[nodeKey(comp.id, "A2")]
-          val directLive = p1?.isHot == true && p2?.isHot == true && totalLoadAmps > 0f
-          val ctLive = isAmmeterFedByLiveCt(comp.id, components, nodePotentials, wireAdj, totalLoadAmps)
+          val bothHot = p1?.isHot == true && p2?.isHot == true
+          val bothNeutral = p1?.source == PotentialSource.NEUTRAL && p2?.source == PotentialSource.NEUTRAL
+          val directLive = a1Wired && a2Wired && (bothHot || bothNeutral) && totalLoadAmps > 0f
+          val ctLive = isAmmeterFedByLiveCt(comp.id, components, nodePotentials, wireAdj, activeAdj, totalLoadAmps)
           val isLive = directLive || ctLive
           val amps = if (isLive) totalLoadAmps else 0f
           meterReadings[comp.id] = MeterReading(amps = amps)
@@ -892,7 +1079,8 @@ class CircuitSimulator {
             nodePotentials[nodeKey(comp.id, "NIN")],
             phaseSystem,
           )
-          val loadPassed = nodePotentials[nodeKey(comp.id, "LOUT")]?.isHot == true
+          val loutWired = wireAdj[nodeKey(comp.id, "LOUT")].orEmpty().isNotEmpty()
+          val loadPassed = loutWired && nodePotentials[nodeKey(comp.id, "LOUT")]?.isHot == true
           val amps = if (loadPassed && totalLoadAmps > 0f) totalLoadAmps else 0f
           val prevKwh = kwhTotals[comp.id] ?: 0.0
           val nextKwh = prevKwh + (v * amps / 1000.0) * (dtSeconds / 3600.0) * 60.0
@@ -901,12 +1089,18 @@ class CircuitSimulator {
           if (v > 0f) energizedComponents.add(comp.id)
         }
         ComponentType.ENERGY_METER_3PH -> {
-          val v = voltageBetween(
+          val vLine = voltageBetween(
             nodePotentials[nodeKey(comp.id, "L1IN")],
             nodePotentials[nodeKey(comp.id, "L2IN")],
             phaseSystem,
           )
-          val loadPassed = nodePotentials[nodeKey(comp.id, "L1OUT")]?.isHot == true
+          val v = if (vLine > 0f) vLine else voltageBetween(
+            nodePotentials[nodeKey(comp.id, "L1IN")],
+            nodePotentials[nodeKey(comp.id, "NIN")],
+            phaseSystem,
+          )
+          val l1OutWired = wireAdj[nodeKey(comp.id, "L1OUT")].orEmpty().isNotEmpty()
+          val loadPassed = l1OutWired && nodePotentials[nodeKey(comp.id, "L1OUT")]?.isHot == true
           val amps = if (loadPassed && totalLoadAmps > 0f) totalLoadAmps else 0f
           val prevKwh = kwhTotals[comp.id] ?: 0.0
           val nextKwh = prevKwh + (1.732 * v * amps / 1000.0) * (dtSeconds / 3600.0) * 60.0
@@ -982,6 +1176,7 @@ class CircuitSimulator {
     components: List<PlacedComponent>,
     potentials: Map<String, NodePotential>,
     wireAdj: Map<String, MutableSet<String>>,
+    activeAdj: Map<String, MutableSet<String>>,
     totalLoadAmps: Float,
   ): Boolean {
     if (totalLoadAmps <= 0f) return false
@@ -989,13 +1184,20 @@ class CircuitSimulator {
     val a2 = nodeKey(ammeterId, "A2")
     for (ct in components) {
       if (ct.type != ComponentType.CURRENT_TRANSFORMER) continue
-      val p1Hot = potentials[nodeKey(ct.id, "P1")]?.isHot == true
-      val p2Hot = potentials[nodeKey(ct.id, "P2")]?.isHot == true
-      if (!p1Hot || !p2Hot) continue
+      val p1Key = nodeKey(ct.id, "P1")
+      val p2Key = nodeKey(ct.id, "P2")
+      val p1Wired = wireAdj[p1Key].orEmpty().isNotEmpty()
+      val p2Wired = wireAdj[p2Key].orEmpty().isNotEmpty()
+      if (!p1Wired || !p2Wired) continue
+      val pot1 = potentials[p1Key]
+      val pot2 = potentials[p2Key]
+      val bothHot = pot1?.isHot == true && pot2?.isHot == true
+      val bothNeutral = pot1?.source == PotentialSource.NEUTRAL && pot2?.source == PotentialSource.NEUTRAL
+      if (!bothHot && !bothNeutral) continue
       val s1 = nodeKey(ct.id, "S1")
       val s2 = nodeKey(ct.id, "S2")
-      val direct = areNodesConnected(a1, s1, wireAdj) && areNodesConnected(a2, s2, wireAdj)
-      val swapped = areNodesConnected(a1, s2, wireAdj) && areNodesConnected(a2, s1, wireAdj)
+      val direct = areNodesConnected(a1, s1, activeAdj) && areNodesConnected(a2, s2, activeAdj)
+      val swapped = areNodesConnected(a1, s2, activeAdj) && areNodesConnected(a2, s1, activeAdj)
       if (direct || swapped) return true
     }
     return false
@@ -1126,7 +1328,7 @@ class CircuitSimulator {
         else -> emptyList()
       }
 
-      ComponentType.TIME_SWITCH -> if (comp.isOn) listOf("L" to "L1", "N" to "N1") else listOf("N" to "N1")
+      ComponentType.TIME_SWITCH -> if (timerTriggered) listOf("L" to "L1", "N" to "N1") else listOf("N" to "N1")
 
       // Protection devices (conduct when closed/ON)
       ComponentType.FUSE_1P, ComponentType.MCB_1P, ComponentType.MCB_1P_US ->
@@ -1304,7 +1506,7 @@ class CircuitSimulator {
       ComponentType.RCD_1PN, ComponentType.RCD_2P, ComponentType.RCD_3P, ComponentType.RCD_4P,
       ComponentType.CHINT_RCBO_1PN, ComponentType.GFCI_OUTLET,
       ComponentType.FUSE_1P, ComponentType.FUSE_2P, ComponentType.FUSE_3P, ComponentType.FUSE_4P,
-      ComponentType.MCCB, ComponentType.MPCB -> true
+      ComponentType.MCCB, ComponentType.MPCB, ComponentType.MAIN_ELECTRICAL_PANEL -> true
       else -> false
     }
   }

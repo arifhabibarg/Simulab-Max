@@ -33,6 +33,13 @@ object CustomComponentImageStore {
     memoryCache.put(path, bitmap.asImageBitmap())
   }
 
+  suspend fun loadRawBitmap(path: String): Bitmap? = withContext(Dispatchers.IO) {
+    if (path.isBlank()) return@withContext null
+    val file = File(path)
+    if (!file.exists()) return@withContext null
+    BitmapFactory.decodeFile(file.absolutePath)
+  }
+
   suspend fun decodeAndScaleFromUri(context: Context, uri: Uri, maxDimPx: Int = 960): Bitmap? =
     withContext(Dispatchers.IO) {
       val resolver = context.contentResolver
@@ -77,11 +84,29 @@ object CustomComponentImageStore {
     return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
   }
 
-  suspend fun cleanBackgroundAndCrop(bitmap: Bitmap): Bitmap = withContext(Dispatchers.Default) {
+  fun compositeOnWhite(bitmap: Bitmap): Bitmap {
+    if (!bitmap.hasAlpha()) return bitmap
+    val w = bitmap.width.coerceAtLeast(1)
+    val h = bitmap.height.coerceAtLeast(1)
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(out)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    canvas.drawBitmap(bitmap, 0f, 0f, null)
+    return out
+  }
+
+  suspend fun cleanBackgroundAndCrop(
+    bitmap: Bitmap,
+    allowDeskew: Boolean = true,
+  ): Bitmap = withContext(Dispatchers.Default) {
     val src = scaleBitmapDown(bitmap, 720)
     val argb = if (src.config == Bitmap.Config.ARGB_8888) src else src.copy(Bitmap.Config.ARGB_8888, false)
     val initialMask = computeBackgroundMaskAndMedian(argb)
-    val deskewed = autoDeskewIfTilted(argb, initialMask.isBg, initialMask.medR, initialMask.medG, initialMask.medB)
+    val deskewed = if (allowDeskew) {
+      autoDeskewIfTilted(argb, initialMask.isBg, initialMask.medR, initialMask.medG, initialMask.medB)
+    } else {
+      argb
+    }
     val mask = if (deskewed !== argb) computeBackgroundMaskAndMedian(deskewed) else initialMask
 
     val w = deskewed.width

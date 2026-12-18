@@ -144,13 +144,19 @@ private fun SimulubSessionContent(
         onTogglePhaseSystem = viewModel::togglePhaseSystem,
         onSelectWireColor = viewModel::selectWireColor,
         onAddCustomWireColor = viewModel::addCustomWireColor,
-        onAddComponent = viewModel::addComponent,
-        onAddCustomComponent = viewModel::addCustomComponent,
+        onAddComponent = { type, x, y ->
+          viewModel.addComponent(type, preferredX = x, preferredY = y)
+        },
+        onAddCustomComponent = { def, x, y ->
+          viewModel.addCustomComponent(def, preferredX = x, preferredY = y)
+        },
         onAnalyzeComponentPhoto = viewModel::analyzeComponentPhoto,
         onManualSetupCustomComponent = viewModel::startManualCustomComponent,
-        onSaveCustomComponent = { bitmap, draft ->
-          viewModel.saveAndPlaceCustomComponent(context, bitmap, draft)
+        onBlankManualCustomComponent = viewModel::startBlankManualCustomComponent,
+        onSaveCustomComponent = { bitmap, draft, x, y ->
+          viewModel.saveAndPlaceCustomComponent(context, bitmap, draft, preferredX = x, preferredY = y)
         },
+        onEditCustomComponentDef = viewModel::startEditCustomComponent,
         onDeleteCustomComponentDef = viewModel::deleteCustomComponentDef,
         onResetAiAnalyzer = viewModel::resetAiAnalyzer,
         onMoveComponent = viewModel::moveComponent,

@@ -539,6 +539,7 @@ fun DrawScope.drawComponentGraphic(
   drawTerminalLabels: Boolean = false,
   highlightedTerminalId: String? = null,
   energizedTerminals: Set<String> = emptySet(),
+  isTimerTriggered: Boolean = false,
 ) {
   val w = size.width
   val h = size.height
@@ -584,7 +585,16 @@ fun DrawScope.drawComponentGraphic(
 
     ComponentType.FWD_REV_SWITCH -> drawFwdRevSwitch(w, h, measurer, selectorPosition)
 
-    ComponentType.TIME_SWITCH -> drawTimeSwitch(w, h, measurer, isOn, timerSeconds)
+    ComponentType.TIME_SWITCH -> drawTimeSwitch(
+      w = w,
+      h = h,
+      measurer = measurer,
+      isOn = isOn,
+      isEnergized = isEnergized,
+      isTimerTriggered = isTimerTriggered,
+      timerProgress = timerProgress,
+      timerSeconds = timerSeconds,
+    )
 
     // ── ELECTRICAL DEVICES ──────────────────────────────────────────────────
     ComponentType.PILOT_LIGHT_GREEN,
@@ -649,6 +659,7 @@ fun DrawScope.drawComponentGraphic(
       meterReading = meterReading,
       timerProgress = timerProgress,
       timerSeconds = timerSeconds,
+      isTimerTriggered = isTimerTriggered,
     )
   }
 
@@ -1063,13 +1074,32 @@ private fun DrawScope.drawTimeSwitch(
   h: Float,
   measurer: TextMeasurer,
   isOn: Boolean,
+  isEnergized: Boolean,
+  isTimerTriggered: Boolean,
+  timerProgress: Float,
   timerSeconds: Float,
 ) {
-  drawRoundRect(Color(0xFFD5D8DC), Offset(w * 0.08f, h * 0.06f), Size(w * 0.84f, h * 0.88f), CornerRadius(6f, 6f))
+  drawRoundRect(Color(0xFFECEFF1), Offset(w * 0.08f, h * 0.06f), Size(w * 0.84f, h * 0.88f), CornerRadius(6f, 6f))
   drawRoundRect(Color(0xFF90A4AE), Offset(w * 0.08f, h * 0.06f), Size(w * 0.84f, h * 0.88f), CornerRadius(6f, 6f), style = Stroke(2f))
-  drawRoundRect(Color(0xFF9EBF9E), Offset(w * 0.16f, h * 0.16f), Size(w * 0.68f, h * 0.28f), CornerRadius(4f, 4f))
-  drawCenteredLabel(measurer, if (isOn) "ON ${timerSeconds.toInt()}s" else "OFF", Offset(w * 0.50f, h * 0.30f), Color(0xFF1B2B1B), 8f)
-  drawCenteredLabel(measurer, "TIMER", Offset(w * 0.50f, h * 0.58f), Color(0xFF37474F), 7f)
+  drawRoundRect(Color(0xFF9EBF9E), Offset(w * 0.14f, h * 0.15f), Size(w * 0.72f, h * 0.30f), CornerRadius(4f, 4f))
+  val stateTxt = when {
+    isEnergized || isTimerTriggered -> if (isTimerTriggered) "ON ${(timerProgress * timerSeconds).let { String.format("%.1fs", it) }}" else "WAIT ${(timerProgress * timerSeconds).let { String.format("%.1fs", it) }}"
+    isOn -> "AUTO ${timerSeconds.toInt()}s"
+    else -> "PROG ${timerSeconds.toInt()}s"
+  }
+  drawCenteredLabel(measurer, stateTxt, Offset(w * 0.50f, h * 0.295f), Color(0xFF1B2B1B), 6.4f)
+  drawCircle(
+    color = if (isTimerTriggered) Color(0xFF00E676) else Color(0xFF64748B),
+    radius = 4f,
+    center = Offset(w * 0.26f, h * 0.58f),
+  )
+  drawCenteredLabel(
+    measurer,
+    if (isTimerTriggered) "OUT ●" else "TIMER",
+    Offset(w * 0.56f, h * 0.58f),
+    if (isTimerTriggered) Color(0xFF15803D) else Color(0xFF37474F),
+    6.4f,
+  )
 }
 
 private fun DrawScope.drawPilotLight(
@@ -1787,7 +1817,23 @@ private fun DrawScope.drawOverloadRelay(
 }
 
 private fun DrawScope.drawMainPanel(w: Float, h: Float, measurer: TextMeasurer, isOn: Boolean) {
-  drawRoundRect(Color(0xFF90A4AE), Offset(w * 0.08f, h * 0.05f), Size(w * 0.84f, h * 0.90f), CornerRadius(6f, 6f))
-  drawRoundRect(Color(0xFF37474F), Offset(w * 0.16f, h * 0.14f), Size(w * 0.68f, h * 0.72f), CornerRadius(4f, 4f))
-  drawCenteredLabel(measurer, if (isOn) "CHINT NX3 ON" else "CHINT NX3", Offset(w * 0.50f, h * 0.50f), Color.White, 7f)
+  drawRoundRect(Color(0xFF94A3B8), Offset(w * 0.08f, h * 0.05f), Size(w * 0.84f, h * 0.90f), CornerRadius(6f, 6f))
+  drawRoundRect(Color(0xFF334155), Offset(w * 0.16f, h * 0.14f), Size(w * 0.68f, h * 0.72f), CornerRadius(4f, 4f))
+  drawRoundRect(ChintBlue, Offset(w * 0.20f, h * 0.18f), Size(w * 0.60f, h * 0.14f), CornerRadius(2.5f, 2.5f))
+  drawCenteredLabel(measurer, "CHINT NX3", Offset(w * 0.50f, h * 0.25f), Color.White, 6.2f)
+  val toggleTop = if (isOn) h * 0.38f else h * 0.54f
+  drawRoundRect(Color(0xFF1E293B), Offset(w * 0.30f, h * 0.37f), Size(w * 0.40f, h * 0.34f), CornerRadius(4f, 4f))
+  drawRoundRect(
+    color = if (isOn) Color(0xFFDC2626) else Color(0xFF16A34A),
+    topLeft = Offset(w * 0.34f, toggleTop),
+    size = Size(w * 0.32f, h * 0.14f),
+    cornerRadius = CornerRadius(3f, 3f),
+  )
+  drawCenteredLabel(
+    measurer,
+    if (isOn) "ON" else "OFF",
+    Offset(w * 0.50f, toggleTop + h * 0.07f),
+    Color.White,
+    6.0f,
+  )
 }

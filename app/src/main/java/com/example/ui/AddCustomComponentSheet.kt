@@ -52,12 +52,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -81,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AnalyzedComponentDraft
 import com.example.model.CustomComponentRole
+import com.example.model.CustomLinkPair
 import com.example.model.TerminalSpec
 import com.example.model.TerminalTone
 import com.example.ui.canvas.CustomComponentImageStore
@@ -99,6 +104,7 @@ fun AddCustomComponentSheet(
   aiState: AiAnalyzerUiState,
   onAnalyzePhoto: (Bitmap, String, Boolean) -> Unit,
   onManualSetup: (Bitmap, String) -> Unit,
+  onBlankManualSetup: (String) -> Unit,
   onSaveAndPlace: (Bitmap, AnalyzedComponentDraft) -> Unit,
   onReset: () -> Unit,
   onDismiss: () -> Unit,
@@ -178,15 +184,20 @@ fun AddCustomComponentSheet(
           )
         }
         Spacer(Modifier.width(10.dp))
+        val isEditingExisting = (aiState as? AiAnalyzerUiState.Preview)?.editingDefId != null
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Smart Component Photo Analyzer",
+            text = if (isEditingExisting) "Edit Custom Component" else "Smart Component Photo Analyzer",
             fontSize = 16.5.sp,
             fontWeight = FontWeight.Bold,
             color = Color(0xFF1E2429),
           )
           Text(
-            text = "Upload any electrical part photo — AI adds wire terminals automatically",
+            text = if (isEditingExisting) {
+              "Customize terminal pins, NC/NO pole connections & behavior"
+            } else {
+              "Upload any electrical part photo — AI adds wire terminals automatically"
+            },
             fontSize = 11.5.sp,
             color = Color(0xFF5F6B72),
           )
@@ -291,6 +302,17 @@ fun AddCustomComponentSheet(
                   }
                 }
               }
+              OutlinedButton(
+                onClick = { onBlankManualSetup(hintText) },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("blank_manual_fallback_button"),
+              ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Create Blank Manual Part (No Photo)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+              }
             }
 
             if (decodeError != null) {
@@ -305,7 +327,7 @@ fun AddCustomComponentSheet(
             OutlinedTextField(
               value = hintText,
               onValueChange = { if (it.length <= 60) hintText = it },
-              label = { Text("Optional component note (e.g. 3P Contactor, 8-Pin Timer)") },
+              label = { Text("Optional note (leave blank — AI auto-detects from photo)") },
               singleLine = true,
               modifier = Modifier
                 .fillMaxWidth()
@@ -351,9 +373,9 @@ fun AddCustomComponentSheet(
                 label = {
                   Text(
                     text = if (useAiBlockStyle) {
-                      "AI Upright Block Filter + Pure White Crop (On)"
+                      "AI Generates Clean Component Image + Auto NO/NC (On)"
                     } else {
-                      "AI Upright Block Filter Off (Use Original Photo)"
+                      "Keep Cropped Photo Only + Auto NO/NC (Redraw Off)"
                     },
                     fontSize = 11.5.sp,
                   )
@@ -462,6 +484,23 @@ fun AddCustomComponentSheet(
               }
             }
 
+            OutlinedButton(
+              onClick = { onBlankManualSetup(hintText) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("blank_manual_custom_component_button"),
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = null, tint = SimulubEmeraldDark, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Create Blank / Manual Component (No Photo)",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SimulubEmeraldDark,
+              )
+            }
+
             Surface(
               color = Color(0xFFF8FAFC),
               shape = RoundedCornerShape(12.dp),
@@ -559,6 +598,7 @@ fun AddCustomComponentSheet(
           PreviewAndEditDraftContent(
             bitmap = aiState.bitmap,
             initialDraft = aiState.draft,
+            isEditingExisting = aiState.editingDefId != null,
             onReAnalyze = { onAnalyzePhoto(aiState.bitmap, hintText, false) },
             onSaveAndPlace = { edited ->
               onSaveAndPlace(aiState.bitmap, edited)
@@ -576,6 +616,7 @@ fun AddCustomComponentSheet(
 private fun PreviewAndEditDraftContent(
   bitmap: Bitmap,
   initialDraft: AnalyzedComponentDraft,
+  isEditingExisting: Boolean,
   onReAnalyze: () -> Unit,
   onSaveAndPlace: (AnalyzedComponentDraft) -> Unit,
   modifier: Modifier = Modifier,
@@ -583,12 +624,35 @@ private fun PreviewAndEditDraftContent(
   var displayName by remember(initialDraft) { mutableStateOf(initialDraft.displayName) }
   var role by remember(initialDraft) { mutableStateOf(initialDraft.role) }
   var terminals by remember(initialDraft) { mutableStateOf(initialDraft.terminals) }
+  var timerSec by remember(initialDraft) { mutableFloatStateOf(initialDraft.timerSecondsDefault) }
+  var coilPinA by remember(initialDraft) { mutableStateOf(initialDraft.coilPinA) }
+  var coilPinB by remember(initialDraft) { mutableStateOf(initialDraft.coilPinB) }
+  var idleLinks by remember(initialDraft) { mutableStateOf(initialDraft.idleLinks) }
+  var activeLinks by remember(initialDraft) { mutableStateOf(initialDraft.activeLinks) }
   var selectedIndex by remember(initialDraft) { mutableIntStateOf(if (initialDraft.terminals.isNotEmpty()) 0 else -1) }
   var addPinMode by remember { mutableStateOf(false) }
+  var linkFromId by remember(initialDraft) {
+    mutableStateOf(initialDraft.terminals.getOrNull(0)?.id)
+  }
+  var linkToId by remember(initialDraft) {
+    mutableStateOf(initialDraft.terminals.getOrNull(1)?.id ?: initialDraft.terminals.getOrNull(0)?.id)
+  }
 
-  LaunchedEffect(terminals.size) {
+  LaunchedEffect(terminals) {
     if (selectedIndex >= terminals.size) {
       selectedIndex = terminals.lastIndex
+    }
+    val ids = terminals.map { it.id }
+    if (ids.isNotEmpty()) {
+      if (linkFromId == null || linkFromId !in ids) {
+        linkFromId = ids.first()
+      }
+      if (linkToId == null || linkToId !in ids || (linkToId == linkFromId && ids.size > 1)) {
+        linkToId = ids.firstOrNull { it != linkFromId } ?: ids.first()
+      }
+    } else {
+      linkFromId = null
+      linkToId = null
     }
   }
 
@@ -683,8 +747,14 @@ private fun PreviewAndEditDraftContent(
                   val rx = (offset.x / wPx).coerceIn(0.03f, 0.97f)
                   val ry = (offset.y / hPx).coerceIn(0.03f, 0.97f)
                   if (addPinMode) {
-                    val idx = terminals.size + 1
-                    val newId = "P$idx"
+                    val existingIds = terminals.map { it.id }.toSet()
+                    var nextNum = terminals.size + 1
+                    var newId = "P$nextNum"
+                    while (newId in existingIds) {
+                      nextNum++
+                      newId = "P$nextNum"
+                    }
+                    val prevSelectedId = terminals.getOrNull(selectedIndex)?.id
                     terminals = terminals + TerminalSpec(
                       id = newId,
                       label = newId,
@@ -693,6 +763,12 @@ private fun PreviewAndEditDraftContent(
                       tone = TerminalTone.LINE,
                     )
                     selectedIndex = terminals.lastIndex
+                    if (prevSelectedId != null) {
+                      linkFromId = prevSelectedId
+                      linkToId = newId
+                    } else {
+                      linkToId = newId
+                    }
                     addPinMode = false
                   } else {
                     var best = -1
@@ -742,6 +818,56 @@ private fun PreviewAndEditDraftContent(
                 )
               },
           ) {
+            val byId = terminals.associateBy { it.id }
+            // Draw coil link (amber dashed)
+            if (!coilPinA.isNullOrBlank() && !coilPinB.isNullOrBlank()) {
+              val a = byId[coilPinA]
+              val b = byId[coilPinB]
+              if (a != null && b != null) {
+                drawLine(
+                  color = Color(0xFFF59E0B).copy(alpha = 0.8f),
+                  start = Offset(a.rx * size.width, a.ry * size.height),
+                  end = Offset(b.rx * size.width, b.ry * size.height),
+                  strokeWidth = 2.4f * pxPerDp,
+                  cap = StrokeCap.Round,
+                  pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * pxPerDp, 4f * pxPerDp)),
+                )
+              }
+            }
+            // Draw NC / idleLinks (sky blue solid)
+            idleLinks.forEach { link ->
+              val a = byId[link.fromId]
+              val b = byId[link.toId]
+              if (a != null && b != null) {
+                val p1 = Offset(a.rx * size.width, a.ry * size.height)
+                val p2 = Offset(b.rx * size.width, b.ry * size.height)
+                drawLine(
+                  color = Color(0xFF0284C7).copy(alpha = 0.88f),
+                  start = p1,
+                  end = p2,
+                  strokeWidth = 2.8f * pxPerDp,
+                  cap = StrokeCap.Round,
+                )
+              }
+            }
+            // Draw NO / activeLinks (emerald dashed)
+            activeLinks.forEach { link ->
+              val a = byId[link.fromId]
+              val b = byId[link.toId]
+              if (a != null && b != null) {
+                val p1 = Offset(a.rx * size.width, a.ry * size.height)
+                val p2 = Offset(b.rx * size.width, b.ry * size.height)
+                drawLine(
+                  color = SimulubEmerald.copy(alpha = 0.92f),
+                  start = p1,
+                  end = p2,
+                  strokeWidth = 2.8f * pxPerDp,
+                  cap = StrokeCap.Round,
+                  pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f * pxPerDp, 4f * pxPerDp)),
+                )
+              }
+            }
+
             terminals.forEachIndexed { idx, spec ->
               val center = Offset(spec.rx * size.width, spec.ry * size.height)
               val isSelected = idx == selectedIndex
@@ -803,7 +929,10 @@ private fun PreviewAndEditDraftContent(
                     val removed = terminals[selectedIndex]
                     terminals = terminals.filterIndexed { i, _ -> i != selectedIndex }
                     if (selectedIndex >= terminals.size) selectedIndex = terminals.lastIndex
-                    val _unused = removed.id
+                    if (coilPinA == removed.id) coilPinA = null
+                    if (coilPinB == removed.id) coilPinB = null
+                    idleLinks = idleLinks.filter { it.fromId != removed.id && it.toId != removed.id }
+                    activeLinks = activeLinks.filter { it.fromId != removed.id && it.toId != removed.id }
                   },
                   modifier = Modifier.size(48.dp),
                 ) {
@@ -861,7 +990,21 @@ private fun PreviewAndEditDraftContent(
         CustomComponentRole.entries.forEach { r ->
           FilterChip(
             selected = role == r,
-            onClick = { role = r },
+            onClick = {
+              if (role != r) {
+                role = r
+                val synth = com.example.ai.ComponentPhotoAnalyzer.synthesizeCustomLogic(
+                  role = r,
+                  terminals = terminals,
+                  existingCoilA = coilPinA,
+                  existingCoilB = coilPinB,
+                )
+                coilPinA = synth.coilPinA
+                coilPinB = synth.coilPinB
+                idleLinks = synth.idleLinks
+                activeLinks = synth.activeLinks
+              }
+            },
             label = { Text(r.title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             colors = FilterChipDefaults.filterChipColors(
               selectedContainerColor = SimulubEmerald.copy(alpha = 0.18f),
@@ -871,17 +1014,339 @@ private fun PreviewAndEditDraftContent(
         }
       }
 
-      Text(
-        text = buildString {
-          append("Logic: ")
-          if (!initialDraft.coilPinA.isNullOrBlank() && !initialDraft.coilPinB.isNullOrBlank()) {
-            append("Coil ${initialDraft.coilPinA}-${initialDraft.coilPinB} · ")
+      if (role == CustomComponentRole.TIMER) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Timer Delay: ${String.format("%.1fs", timerSec)}",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF374151),
+          )
+          Spacer(Modifier.width(8.dp))
+          Slider(
+            value = timerSec,
+            onValueChange = { timerSec = (Math.round(it * 2f) / 2f).coerceIn(0.5f, 30f) },
+            valueRange = 0.5f..30f,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+
+      // Interactive Pole Connections (NC / NO / Coil) Editor
+      val terminalLabelById = remember(terminals) {
+        terminals.associate { it.id to it.label.ifBlank { it.id } }
+      }
+      val hasCoil = role == CustomComponentRole.CONTACTOR ||
+        role == CustomComponentRole.RELAY ||
+        role == CustomComponentRole.TIMER
+      val hasContacts = role != CustomComponentRole.INDICATOR_LAMP &&
+        role != CustomComponentRole.MOTOR_LOAD
+
+      Surface(
+        color = Color(0xFFF8FAFC),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp)),
+      ) {
+        Column(
+          modifier = Modifier.padding(10.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Pole Connections (NC / NO / Coil)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1E293B),
+              )
+              Text(
+                text = when (role) {
+                  CustomComponentRole.INDICATOR_LAMP -> "Lamp lights up when powered across first 2 pins."
+                  CustomComponentRole.MOTOR_LOAD -> "Motor runs when powered across main phase/line pins."
+                  CustomComponentRole.PASS_THROUGH -> "All NC & NO pole links stay bridged continuously."
+                  else -> "Blue = NC (connected at rest) · Green = NO (connects when ON)"
+                },
+                fontSize = 10.5.sp,
+                color = Color(0xFF64748B),
+              )
+            }
+            if (hasContacts) {
+              OutlinedButton(
+                onClick = {
+                  val synth = com.example.ai.ComponentPhotoAnalyzer.synthesizeCustomLogic(
+                    role = role,
+                    terminals = terminals,
+                    existingCoilA = coilPinA,
+                    existingCoilB = coilPinB,
+                  )
+                  coilPinA = synth.coilPinA
+                  coilPinB = synth.coilPinB
+                  idleLinks = synth.idleLinks
+                  activeLinks = synth.activeLinks
+                },
+                modifier = Modifier.height(48.dp),
+              ) {
+                Text("Auto", fontSize = 11.sp)
+              }
+            }
           }
-          append("${initialDraft.activeLinks.size} active link(s), ${initialDraft.idleLinks.size} idle link(s)")
-        },
-        fontSize = 11.5.sp,
-        color = SimulubEmeraldDark,
-      )
+
+          if (hasCoil && terminals.size >= 2) {
+            Text(
+              text = "Coil Power Pins (Orange Dashed)",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color(0xFFB45309),
+            )
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text("Coil A:", fontSize = 11.sp, color = Color(0xFF475569))
+              FilterChip(
+                selected = coilPinA == null,
+                onClick = { coilPinA = null },
+                label = { Text("None", fontSize = 10.5.sp) },
+              )
+              terminals.forEach { t ->
+                FilterChip(
+                  selected = coilPinA == t.id,
+                  onClick = {
+                    coilPinA = t.id
+                    if (coilPinB == t.id) coilPinB = null
+                  },
+                  label = { Text(t.label.ifBlank { t.id }, fontSize = 10.5.sp) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFFEF3C7),
+                    selectedLabelColor = Color(0xFF92400E),
+                  ),
+                )
+              }
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text("Coil B:", fontSize = 11.sp, color = Color(0xFF475569))
+              FilterChip(
+                selected = coilPinB == null,
+                onClick = { coilPinB = null },
+                label = { Text("None", fontSize = 10.5.sp) },
+              )
+              terminals.forEach { t ->
+                FilterChip(
+                  selected = coilPinB == t.id,
+                  onClick = {
+                    coilPinB = t.id
+                    if (coilPinA == t.id) coilPinA = null
+                  },
+                  label = { Text(t.label.ifBlank { t.id }, fontSize = 10.5.sp) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFFEF3C7),
+                    selectedLabelColor = Color(0xFF92400E),
+                  ),
+                )
+              }
+            }
+          }
+
+          if (hasContacts && terminals.size >= 2) {
+            Text(
+              text = "Connect Two Poles:",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color(0xFF334155),
+            )
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text("From:", fontSize = 11.sp, color = Color(0xFF475569))
+              terminals.forEach { t ->
+                FilterChip(
+                  selected = linkFromId == t.id,
+                  onClick = {
+                    linkFromId = t.id
+                    if (linkToId == t.id) {
+                      linkToId = terminals.firstOrNull { it.id != t.id }?.id
+                    }
+                  },
+                  label = { Text(t.label.ifBlank { t.id }, fontSize = 10.5.sp) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                    selectedLabelColor = SimulubEmeraldDark,
+                  ),
+                )
+              }
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text("To:", fontSize = 11.sp, color = Color(0xFF475569))
+              terminals.filter { it.id != linkFromId }.forEach { t ->
+                FilterChip(
+                  selected = linkToId == t.id,
+                  onClick = { linkToId = t.id },
+                  label = { Text(t.label.ifBlank { t.id }, fontSize = 10.5.sp) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                    selectedLabelColor = SimulubEmeraldDark,
+                  ),
+                )
+              }
+            }
+
+            val canAddPair = linkFromId != null && linkToId != null && linkFromId != linkToId
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                enabled = canAddPair,
+                onClick = {
+                  val f = linkFromId ?: return@OutlinedButton
+                  val t = linkToId ?: return@OutlinedButton
+                  val pairKey = setOf(f, t)
+                  if (idleLinks.none { setOf(it.fromId, it.toId) == pairKey }) {
+                    idleLinks = idleLinks + CustomLinkPair(f, t)
+                  }
+                  activeLinks = activeLinks.filterNot { setOf(it.fromId, it.toId) == pairKey }
+                },
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = Color(0xFFE0F2FE),
+                  contentColor = Color(0xFF0369A1),
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("add_nc_link_button"),
+              ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add NC", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+              }
+              OutlinedButton(
+                enabled = canAddPair,
+                onClick = {
+                  val f = linkFromId ?: return@OutlinedButton
+                  val t = linkToId ?: return@OutlinedButton
+                  val pairKey = setOf(f, t)
+                  if (activeLinks.none { setOf(it.fromId, it.toId) == pairKey }) {
+                    activeLinks = activeLinks + CustomLinkPair(f, t)
+                  }
+                  idleLinks = idleLinks.filterNot { setOf(it.fromId, it.toId) == pairKey }
+                },
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = SimulubEmerald.copy(alpha = 0.14f),
+                  contentColor = SimulubEmeraldDark,
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("add_no_link_button"),
+              ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Add NO", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+              }
+            }
+
+            if (idleLinks.isNotEmpty()) {
+              Text(
+                text = "NC Poles (Tap to remove):",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF0369A1),
+              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                idleLinks.forEachIndexed { idx, link ->
+                  val fromLbl = terminalLabelById[link.fromId] ?: link.fromId
+                  val toLbl = terminalLabelById[link.toId] ?: link.toId
+                  FilterChip(
+                    selected = true,
+                    onClick = { idleLinks = idleLinks.filterIndexed { i, _ -> i != idx } },
+                    label = { Text("$fromLbl ↔ $toLbl (NC)", fontSize = 11.sp) },
+                    trailingIcon = {
+                      Icon(Icons.Rounded.Close, contentDescription = "Remove NC link", modifier = Modifier.size(14.dp))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = Color(0xFFE0F2FE),
+                      selectedLabelColor = Color(0xFF0369A1),
+                    ),
+                  )
+                }
+              }
+            }
+
+            if (activeLinks.isNotEmpty()) {
+              Text(
+                text = "NO Poles (Tap to remove):",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SimulubEmeraldDark,
+              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                activeLinks.forEachIndexed { idx, link ->
+                  val fromLbl = terminalLabelById[link.fromId] ?: link.fromId
+                  val toLbl = terminalLabelById[link.toId] ?: link.toId
+                  FilterChip(
+                    selected = true,
+                    onClick = { activeLinks = activeLinks.filterIndexed { i, _ -> i != idx } },
+                    label = { Text("$fromLbl ↔ $toLbl (NO)", fontSize = 11.sp) },
+                    trailingIcon = {
+                      Icon(Icons.Rounded.Close, contentDescription = "Remove NO link", modifier = Modifier.size(14.dp))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = SimulubEmerald.copy(alpha = 0.16f),
+                      selectedLabelColor = SimulubEmeraldDark,
+                    ),
+                  )
+                }
+              }
+            }
+
+            if (idleLinks.isEmpty() && activeLinks.isEmpty()) {
+              Text(
+                text = "No pole connections yet. Select From & To pins above and tap + Add NC or + Add NO.",
+                fontSize = 11.sp,
+                color = Color(0xFFB45309),
+              )
+            }
+          }
+        }
+      }
     }
 
     // Bottom Action Row
@@ -900,16 +1365,20 @@ private fun PreviewAndEditDraftContent(
       Button(
         onClick = {
           val cleanedIds = terminals.map { it.id }.toSet()
+          val cleanTerminals = terminals.map {
+            it.copy(label = it.label.ifBlank { it.id })
+          }
+          val validIdle = idleLinks.filter { it.fromId in cleanedIds && it.toId in cleanedIds && it.fromId != it.toId }
+          val validActive = activeLinks.filter { it.fromId in cleanedIds && it.toId in cleanedIds && it.fromId != it.toId }
           val updatedDraft = initialDraft.copy(
             displayName = displayName.trim().ifBlank { initialDraft.displayName },
             role = role,
-            terminals = terminals.map {
-              it.copy(label = it.label.ifBlank { it.id })
-            },
-            coilPinA = initialDraft.coilPinA?.takeIf { it in cleanedIds },
-            coilPinB = initialDraft.coilPinB?.takeIf { it in cleanedIds },
-            idleLinks = initialDraft.idleLinks.filter { it.fromId in cleanedIds && it.toId in cleanedIds },
-            activeLinks = initialDraft.activeLinks.filter { it.fromId in cleanedIds && it.toId in cleanedIds },
+            terminals = cleanTerminals,
+            coilPinA = coilPinA?.takeIf { it in cleanedIds },
+            coilPinB = coilPinB?.takeIf { it in cleanedIds && it != coilPinA },
+            idleLinks = validIdle,
+            activeLinks = validActive,
+            timerSecondsDefault = timerSec,
           )
           onSaveAndPlace(updatedDraft)
         },
@@ -921,7 +1390,11 @@ private fun PreviewAndEditDraftContent(
       ) {
         Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Add to Workbench", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text(
+          text = if (isEditingExisting) "Save Changes" else "Add to Workbench",
+          color = Color.White,
+          fontWeight = FontWeight.SemiBold,
+        )
       }
     }
   }

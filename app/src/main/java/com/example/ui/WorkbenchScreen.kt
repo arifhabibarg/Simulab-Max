@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridOff
@@ -163,6 +164,12 @@ private data class DraggingWireHandle(
   val slideHorizontal: Boolean = false,
 )
 
+private enum class WorkbenchBottomSheet {
+  WIRE_PICKER,
+  COMP_PICKER,
+  ADD_CUSTOM,
+}
+
 @Composable
 fun WorkbenchScreen(
   state: WorkbenchUiState,
@@ -172,11 +179,13 @@ fun WorkbenchScreen(
   onTogglePhaseSystem: () -> Unit,
   onSelectWireColor: (com.example.model.WireColorOption) -> Unit,
   onAddCustomWireColor: (Long) -> Unit,
-  onAddComponent: (com.example.model.ComponentType) -> Unit,
-  onAddCustomComponent: (CustomComponentDef) -> Unit,
+  onAddComponent: (com.example.model.ComponentType, Float?, Float?) -> Unit,
+  onAddCustomComponent: (CustomComponentDef, Float?, Float?) -> Unit,
   onAnalyzeComponentPhoto: (Bitmap, String, Boolean) -> Unit,
   onManualSetupCustomComponent: (Bitmap, String) -> Unit,
-  onSaveCustomComponent: (Bitmap, AnalyzedComponentDraft) -> Unit,
+  onBlankManualCustomComponent: (String) -> Unit,
+  onSaveCustomComponent: (Bitmap, AnalyzedComponentDraft, Float?, Float?) -> Unit,
+  onEditCustomComponentDef: (CustomComponentDef) -> Unit,
   onDeleteCustomComponentDef: (String) -> Unit,
   onResetAiAnalyzer: () -> Unit,
   onMoveComponent: (String, Float, Float) -> Unit,
@@ -210,9 +219,7 @@ fun WorkbenchScreen(
   onDismissTutorial: () -> Unit,
   onConsumeStatusMessage: () -> Unit,
 ) {
-  var showWirePicker by remember { mutableStateOf(false) }
-  var showCompPicker by remember { mutableStateOf(false) }
-  var showAddCustomSheet by remember { mutableStateOf(false) }
+  var activeSheet by remember { mutableStateOf<WorkbenchBottomSheet?>(null) }
   var showTutorialDialog by remember { mutableStateOf(false) }
   var showSaveDialog by remember { mutableStateOf(false) }
   var showClearConfirmDialog by remember { mutableStateOf(false) }
@@ -221,6 +228,7 @@ fun WorkbenchScreen(
 
   val zoomState = remember { mutableFloatStateOf(1f) }
   val panState = remember { mutableStateOf(Offset.Zero) }
+  var viewportCenterWorld by remember { mutableStateOf<Offset?>(null) }
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(state.statusMessage) {
@@ -268,7 +276,7 @@ fun WorkbenchScreen(
 
           // 2. Wires ▾
           TopBarToolButton(
-            onClick = { showWirePicker = true },
+            onClick = { activeSheet = WorkbenchBottomSheet.WIRE_PICKER },
             label = "Wires",
             showDropdown = true,
             modifier = Modifier.testTag("top_wires_button"),
@@ -285,7 +293,7 @@ fun WorkbenchScreen(
 
           // 3. Comps ▾
           TopBarToolButton(
-            onClick = { showCompPicker = true },
+            onClick = { activeSheet = WorkbenchBottomSheet.COMP_PICKER },
             label = "Comps",
             showDropdown = true,
             modifier = Modifier.testTag("top_comps_button"),
@@ -479,6 +487,15 @@ fun WorkbenchScreen(
         val busWidthDp = canvasWidthDp.coerceAtLeast(360f)
         val busOriginDp = Offset(0f, 16f)
         val busHeightDp = 52f
+
+        LaunchedEffect(canvasWidthDp, canvasHeightDp, panState.value, zoomState.floatValue) {
+          val z = zoomState.floatValue.coerceAtLeast(0.1f)
+          val p = panState.value
+          viewportCenterWorld = Offset(
+            (canvasWidthDp / 2f - p.x) / z,
+            (canvasHeightDp / 2f - p.y) / z,
+          )
+        }
 
         // Latest circuit state reference for gesture handlers
         val currentState by rememberUpdatedState(state)
@@ -1503,6 +1520,7 @@ fun WorkbenchScreen(
             val isSelected = comp.id == state.selectedComponentId
             val isEnergized = comp.id in state.simulation.energizedComponents
             val isTripped = comp.id in state.simulation.trippedComponents
+            val isTimerTriggered = comp.id in state.simulation.timerTriggered
             val motorDir = state.simulation.motorStates[comp.id] ?: 0
             val meter = state.simulation.meterReadings[comp.id]
             val tProg = state.simulation.timerProgress[comp.id] ?: 0f
@@ -1553,6 +1571,7 @@ fun WorkbenchScreen(
                   timerProgress = tProg,
                   timerSeconds = comp.timerSeconds,
                   drawTerminals = false, // Drawn in Layer 3 on top of wire ends!
+                  isTimerTriggered = isTimerTriggered,
                 )
               }
             }
@@ -1850,7 +1869,7 @@ fun WorkbenchScreen(
         // Top-left instant "+ Add AI" button & Top-right Undo / Redo / Grid pill in Edit mode
         if (!state.isRunning) {
           Surface(
-            onClick = { showAddCustomSheet = true },
+            onClick = { activeSheet = WorkbenchBottomSheet.ADD_CUSTOM },
             color = SimulubEmerald,
             shadowElevation = 3.dp,
             shape = RoundedCornerShape(18.dp),
@@ -2076,8 +2095,22 @@ fun WorkbenchScreen(
                   fontWeight = FontWeight.SemiBold,
                   modifier = Modifier.padding(horizontal = 6.dp),
                 )
+                val customDef = selectedComp.resolvedDef(state.customComponents)
                 IconButton(onClick = { onRotateComponent(selectedComp.id) }, modifier = Modifier.size(48.dp)) {
                   Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
+                }
+                if (customDef != null) {
+                  IconButton(
+                    onClick = {
+                      onEditCustomComponentDef(customDef)
+                      activeSheet = WorkbenchBottomSheet.ADD_CUSTOM
+                    },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .testTag("toolbar_edit_custom_pins_button"),
+                  ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit pins & NC/NO", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
+                  }
                 }
                 IconButton(onClick = { inspectingComponentId = selectedComp.id }, modifier = Modifier.size(48.dp)) {
                   Icon(Icons.Rounded.Tune, contentDescription = "Edit component", tint = SimulubEmeraldDark, modifier = Modifier.size(20.dp))
@@ -2305,36 +2338,57 @@ fun WorkbenchScreen(
     )
   }
 
-  if (showWirePicker) {
-    WireColorPickerSheet(
-      selectedOption = state.selectedWireColor,
-      customOptions = state.customWireColors,
-      onSelect = onSelectWireColor,
-      onAddCustom = onAddCustomWireColor,
-      onDismiss = { showWirePicker = false },
-    )
-  }
+  when (activeSheet) {
+    WorkbenchBottomSheet.WIRE_PICKER -> {
+      WireColorPickerSheet(
+        selectedOption = state.selectedWireColor,
+        customOptions = state.customWireColors,
+        onSelect = onSelectWireColor,
+        onAddCustom = onAddCustomWireColor,
+        onDismiss = {
+          if (activeSheet == WorkbenchBottomSheet.WIRE_PICKER) activeSheet = null
+        },
+      )
+    }
 
-  if (showCompPicker) {
-    ComponentPickerSheet(
-      customComponents = state.customComponents.values.sortedByDescending { it.createdAtMillis },
-      onSelectComponent = onAddComponent,
-      onSelectCustomComponent = onAddCustomComponent,
-      onDeleteCustomComponentDef = onDeleteCustomComponentDef,
-      onOpenAddPhotoAi = { showAddCustomSheet = true },
-      onDismiss = { showCompPicker = false },
-    )
-  }
+    WorkbenchBottomSheet.COMP_PICKER -> {
+      ComponentPickerSheet(
+        customComponents = state.customComponents.values.sortedByDescending { it.createdAtMillis },
+        onSelectComponent = { type ->
+          onAddComponent(type, viewportCenterWorld?.x, viewportCenterWorld?.y)
+        },
+        onSelectCustomComponent = { def ->
+          onAddCustomComponent(def, viewportCenterWorld?.x, viewportCenterWorld?.y)
+        },
+        onEditCustomComponentDef = { def ->
+          onEditCustomComponentDef(def)
+          activeSheet = WorkbenchBottomSheet.ADD_CUSTOM
+        },
+        onDeleteCustomComponentDef = onDeleteCustomComponentDef,
+        onOpenAddPhotoAi = { activeSheet = WorkbenchBottomSheet.ADD_CUSTOM },
+        onDismiss = {
+          if (activeSheet == WorkbenchBottomSheet.COMP_PICKER) activeSheet = null
+        },
+      )
+    }
 
-  if (showAddCustomSheet) {
-    AddCustomComponentSheet(
-      aiState = aiState,
-      onAnalyzePhoto = onAnalyzeComponentPhoto,
-      onManualSetup = onManualSetupCustomComponent,
-      onSaveAndPlace = onSaveCustomComponent,
-      onReset = onResetAiAnalyzer,
-      onDismiss = { showAddCustomSheet = false },
-    )
+    WorkbenchBottomSheet.ADD_CUSTOM -> {
+      AddCustomComponentSheet(
+        aiState = aiState,
+        onAnalyzePhoto = onAnalyzeComponentPhoto,
+        onManualSetup = onManualSetupCustomComponent,
+        onBlankManualSetup = onBlankManualCustomComponent,
+        onSaveAndPlace = { bmp, draft ->
+          onSaveCustomComponent(bmp, draft, viewportCenterWorld?.x, viewportCenterWorld?.y)
+        },
+        onReset = onResetAiAnalyzer,
+        onDismiss = {
+          if (activeSheet == WorkbenchBottomSheet.ADD_CUSTOM) activeSheet = null
+        },
+      )
+    }
+
+    null -> Unit
   }
 
   if (showTutorialDialog) {
@@ -2385,11 +2439,18 @@ fun WorkbenchScreen(
 
   val inspectComp = state.components.firstOrNull { it.id == inspectingComponentId }
   if (inspectComp != null) {
+    val customDef = inspectComp.resolvedDef(state.customComponents)
     ComponentInspectorDialog(
       component = inspectComp,
       customDefs = state.customComponents,
       onDismiss = { inspectingComponentId = null },
       onRotate = { onRotateComponent(inspectComp.id) },
+      onEditCustomSpec = customDef?.let { def ->
+        {
+          onEditCustomComponentDef(def)
+          activeSheet = WorkbenchBottomSheet.ADD_CUSTOM
+        }
+      },
       onUpdate = { lbl, sec -> onUpdateComponentMeta(inspectComp.id, lbl, sec) },
       onDelete = {
         onDeleteComponent(inspectComp.id)

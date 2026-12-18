@@ -23,6 +23,7 @@ fun DrawScope.drawControlSensorMeterOther(
   meterReading: MeterReading?,
   timerProgress: Float,
   timerSeconds: Float,
+  isTimerTriggered: Boolean = false,
 ) {
   when (type) {
     // ── CONTROL DEVICES ─────────────────────────────────────────────────────
@@ -318,7 +319,7 @@ fun DrawScope.drawControlSensorMeterOther(
         else -> "CHINT DH48S"
       }
       drawCenteredLabel(measurer, code, Offset(w * 0.50f, h * 0.29f), Color.White, 5.5f)
-      drawRoundRect(Color(0xFF212529), Offset(w * 0.16f, h * 0.37f), Size(w * 0.68f, h * 0.26f), CornerRadius(4f, 4f))
+      drawRoundRect(Color(0xFF212529), Offset(w * 0.12f, h * 0.365f), Size(w * 0.76f, h * 0.265f), CornerRadius(4f, 4f))
       val mode = when (type) {
         ComponentType.ON_DELAY_TIMER -> "TON"
         ComponentType.OFF_DELAY_TIMER -> "TOFF"
@@ -327,10 +328,34 @@ fun DrawScope.drawControlSensorMeterOther(
       }
       val pct = (timerProgress * timerSeconds)
       val display = if (isEnergized || timerProgress > 0f) String.format("%.1fs", pct) else "${timerSeconds.toInt()}s"
-      drawCenteredLabel(measurer, "$mode $display", Offset(w * 0.50f, h * 0.50f), Color(0xFFFF5252), 7.2f)
-      drawRect(Color(0xFF37474F), Offset(w * 0.16f, h * 0.66f), Size(w * 0.68f, h * 0.06f))
+      val outLabel = when {
+        type == ComponentType.CHINT_STAR_DELTA_TIMER && !isEnergized -> "IDLE"
+        isTimerTriggered -> "15-18 ●"
+        else -> "15-16"
+      }
+      drawCenteredLabel(
+        measurer,
+        "$mode $display",
+        Offset(w * 0.50f, h * 0.455f),
+        if (isTimerTriggered) Color(0xFF4ADE80) else Color(0xFFFF5252),
+        6.8f,
+      )
+      drawCenteredLabel(
+        measurer,
+        outLabel,
+        Offset(w * 0.50f, h * 0.575f),
+        if (isTimerTriggered) Color(0xFF86EFAC) else Color(0xFFCBD5E1),
+        5.0f,
+      )
+      drawCircle(if (isEnergized) Color(0xFF00E676) else Color(0xFF475569), 3.6f, Offset(w * 0.20f, h * 0.455f))
+      drawCircle(if (isTimerTriggered) Color(0xFFFF5252) else Color(0xFF475569), 3.6f, Offset(w * 0.80f, h * 0.455f))
+      drawRect(Color(0xFF37474F), Offset(w * 0.14f, h * 0.66f), Size(w * 0.72f, h * 0.06f))
       if (timerProgress > 0f) {
-        drawRect(Color(0xFF00E676), Offset(w * 0.16f, h * 0.66f), Size(w * 0.68f * timerProgress, h * 0.06f))
+        drawRect(
+          if (isTimerTriggered) Color(0xFF00E676) else Color(0xFFFBBF24),
+          Offset(w * 0.14f, h * 0.66f),
+          Size(w * 0.72f * timerProgress, h * 0.06f),
+        )
       }
     }
 
@@ -347,7 +372,7 @@ fun DrawScope.drawControlSensorMeterOther(
       // ON (green) & UP/TIME (red) LEDs
       drawCircle(if (isEnergized) Color(0xFF00E676) else Color(0xFF1E4620), 4f, Offset(w * 0.20f, h * 0.29f))
       drawCenteredLabel(measurer, "ON", Offset(w * 0.20f, h * 0.34f), Color(0xFFCBD5E1), 4.2f)
-      val timedOut = isEnergized && timerProgress >= 0.99f
+      val timedOut = isTimerTriggered || (isEnergized && timerProgress >= 0.99f)
       drawCircle(if (timedOut) Color(0xFFFF1744) else Color(0xFF5C1A1A), 4f, Offset(w * 0.80f, h * 0.29f))
       drawCenteredLabel(measurer, "UP", Offset(w * 0.80f, h * 0.34f), Color(0xFFCBD5E1), 4.2f)
       // Central calibrated dial knob (0..30s) with rotating red needle
@@ -365,7 +390,7 @@ fun DrawScope.drawControlSensorMeterOther(
         strokeWidth = 2.4f,
         cap = StrokeCap.Round,
       )
-      drawCenteredLabel(measurer, "AH3-3", Offset(w * 0.27f, h * 0.69f), Color(0xFFE5E7EB), 5.0f)
+      drawCenteredLabel(measurer, if (timedOut) "8-6 ●" else "AH3-3", Offset(w * 0.28f, h * 0.69f), if (timedOut) Color(0xFF4ADE80) else Color(0xFFE5E7EB), 4.8f)
       val remText = if (isEnergized) String.format("%.1fs", timerProgress * timerSeconds) else "0-${timerSeconds.toInt()}s"
       drawCenteredLabel(measurer, remText, Offset(w * 0.72f, h * 0.69f), Color(0xFF93C5FD), 4.8f)
     }
