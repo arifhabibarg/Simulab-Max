@@ -20,10 +20,12 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -215,6 +217,28 @@ class ComponentPhotoAnalyzer {
     return "app check" in msg || "appcheck" in msg
   }
 
+  private suspend fun <T> withAppCheckRefreshRetry(
+    block: suspend () -> T,
+  ): T {
+    return try {
+      block()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (!isAppCheckFailure(e)) throw e
+      Log.w(TAG, "App Check error detected; forcing one token refresh before retry", e)
+      try {
+        FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+      } catch (refreshError: CancellationException) {
+        throw refreshError
+      } catch (refreshError: Exception) {
+        Log.e(TAG, "Forced App Check token refresh failed", refreshError)
+        throw e
+      }
+      block()
+    }
+  }
+
   private suspend fun <T> runWithFallback(
     block: suspend (GenerativeModel) -> T,
   ): T {
@@ -269,20 +293,22 @@ class ComponentPhotoAnalyzer {
           ?.image
       }
 
-      val outBitmap = try {
-        withTimeout(IMAGE_GEN_TIMEOUT_MS) { invokeImageModel(imageBlockModel) }
-      } catch (e: TimeoutCancellationException) {
-        currentCoroutineContext().ensureActive()
-        Log.w(TAG, "Primary image block model timed out after ${IMAGE_GEN_TIMEOUT_MS}ms; trying fallback", e)
-        withTimeout(IMAGE_GEN_FALLBACK_TIMEOUT_MS) { invokeImageModel(imageBlockFallbackModel) }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        if (!isTransientAiFailure(e) || isAppCheckFailure(e)) {
+      val outBitmap = withAppCheckRefreshRetry {
+        try {
+          withTimeout(IMAGE_GEN_TIMEOUT_MS) { invokeImageModel(imageBlockModel) }
+        } catch (e: TimeoutCancellationException) {
+          currentCoroutineContext().ensureActive()
+          Log.w(TAG, "Primary image block model timed out after ${IMAGE_GEN_TIMEOUT_MS}ms; trying fallback", e)
+          withTimeout(IMAGE_GEN_FALLBACK_TIMEOUT_MS) { invokeImageModel(imageBlockFallbackModel) }
+        } catch (e: CancellationException) {
           throw e
+        } catch (e: Exception) {
+          if (!isTransientAiFailure(e) || isAppCheckFailure(e)) {
+            throw e
+          }
+          Log.w(TAG, "Primary image block model hit transient error; trying fallback", e)
+          withTimeout(IMAGE_GEN_FALLBACK_TIMEOUT_MS) { invokeImageModel(imageBlockFallbackModel) }
         }
-        Log.w(TAG, "Primary image block model hit transient error; trying fallback", e)
-        withTimeout(IMAGE_GEN_FALLBACK_TIMEOUT_MS) { invokeImageModel(imageBlockFallbackModel) }
       }
 
       if (outBitmap != null) {
@@ -336,15 +362,17 @@ class ComponentPhotoAnalyzer {
         )
       }
 
-      val jsonString = runWithFallback { model ->
-        val buffer = StringBuilder()
-        model.generateContentStream(prompt).collect { chunk ->
-          val delta = chunk.text
-          if (!delta.isNullOrEmpty()) {
-            buffer.append(delta)
+      val jsonString = withAppCheckRefreshRetry {
+        runWithFallback { model ->
+          val buffer = StringBuilder()
+          model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+              buffer.append(delta)
+            }
           }
+          buffer.toString()
         }
-        buffer.toString()
       }
 
       if (jsonString.isBlank()) {
